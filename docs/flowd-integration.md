@@ -83,7 +83,7 @@ Optional:
 | `flowd_stats` | `stats` | Local usage statistics |
 | `flowd_undo_run` | `undo <run_id>` | Undo a previous run (`run_id` required) |
 
-With Flowd enabled, `tools/list` returns **78** tools (72 core + 6 Flowd).
+With Flowd enabled, `tools/list` returns **80** tools (74 core + 6 Flowd).
 
 ## Example agent workflow
 

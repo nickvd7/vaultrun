@@ -1,0 +1,104 @@
+# Step policy
+
+Status: **shipped**. Business-step declarations checked by an external policy, recorded per case and in the audit chain.
+
+## Idea
+
+Command and file policies (OPA) say *how* an agent may work. They cannot say *what* it may do next in a business process: "pay out" is fine after "assess claim", not before it. A step policy closes that gap:
+
+1. Before the agent acts, it declares the step: `activity` (as named in the approved process model), an optional `case_id` (claim, invoice) and optional `args`.
+2. VaultRun sends the activity plus the case **history** (the activities allowed earlier in this case, oldest first) to the step policy.
+3. The policy answers allow or deny. VaultRun stores the decision, writes `step.allowed` or `step.denied` to the hash-chained audit log, and returns it. A denied step answers **403**; the agent must not carry it out.
+
+Denied steps are kept as evidence but never become history. Declarations for one case are serialized (Postgres advisory lock), so the policy always sees a consistent history.
+
+The policy is usually a process-model service — for example a verified BPMN/Petri net that replays the history and checks whether the next activity is enabled and not prohibited. VaultRun only needs an HTTP endpoint.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STEP_POLICY_URL` | — | Endpoint to ask. Empty = every step is allowed (still recorded and audited). |
+| `STEP_POLICY_SECRET` | — | Signs requests (recommended). |
+| `STEP_POLICY_TOKEN` | — | Sent as `Authorization: Bearer <token>`, for endpoints with their own API keys. |
+| `STEP_POLICY_TIMEOUT_MS` | `2000` | Per-request timeout. |
+
+An enterprise overlay may supply its own hook instead (`enterpriseHooks.stepHook`, `policy.StepHook`).
+
+### Fail-closed
+
+Every failure denies the step, with a reason: timeout, unreachable endpoint, non-2xx status, a redirect (never followed), a response over 64 KB, or a body without a boolean `allowed`.
+
+## Policy endpoint contract
+
+VaultRun sends `POST <STEP_POLICY_URL>` with `Content-Type: application/json`:
+
+```json
+{
+  "session_id": "6f1c…",
+  "case_id": "claim-42",
+  "activity": "pay out",
+  "history": ["register claim", "assess claim"],
+  "args": {"amount": 1200},
+  "actor": "<api key id>"
+}
+```
+
+With a token, `Authorization: Bearer <token>` is added. With a secret, two headers are added:
+
+- `X-VaultRun-Timestamp`: Unix seconds
+- `X-VaultRun-Signature`: `sha256=` + hex(HMAC-SHA256(secret, timestamp + "." + raw body))
+
+Verify the signature over the raw body and reject old timestamps to stop replays.
+
+The endpoint answers `2xx` with:
+
+```json
+{"allowed": false, "reason": "pay out needs approval first", "details": {"allowedNext": ["approve payout"]}}
+```
+
+`reason` (max 500 characters kept) and `details` (any JSON) are returned to the agent unchanged.
+
+## API
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| `POST` | `/api/v1/sessions/:id/steps` | executor | Declare a step. `200` allowed, `403` denied, `409` session stopped. |
+| `GET` | `/api/v1/sessions/:id/steps?case_id=&limit=` | viewer | List declarations, denials included. |
+
+Request: `{"activity": "pay out", "case_id": "claim-42", "args": {"amount": 1200}}`. `case_id` defaults to the session id. Limits: activity and case_id 200 characters, args 16 KB, 1000 steps per case. NUL characters (U+0000) are refused with `400`, so every accepted attempt can be stored and audited. A policy reason is cut to 500 bytes on a character boundary.
+
+Response:
+
+```json
+{
+  "allowed": false,
+  "reason": "pay out needs approval first",
+  "details": {"allowedNext": ["approve payout"]},
+  "case_id": "claim-42",
+  "history": ["register claim", "assess claim"],
+  "step": {"id": "…", "seq": 3, "activity": "pay out", "allowed": false, "created_at": "…"}
+}
+```
+
+## MCP
+
+- `declare_step` — `session_id`, `activity`, optional `case_id`, `args_json`. A denial comes back as an error result starting with `DENIED`.
+- `list_steps` — `session_id`, optional `case_id`.
+
+## Audit
+
+Each decision is one audit entry, `step.allowed` or `step.denied`, with `step_id`, `case_id`, `seq`, `activity` and (on denial) `reason` in its metadata. The entries are part of the HMAC hash chain, so the sequence of steps per case can be exported and checked afterwards (for example as an event log for conformance checking).
+
+## Limits
+
+- The step policy only sees steps the agent declares. Pair it with a network policy so that external effects (APIs, payments) can only happen through declared steps.
+- The policy is asked while the case lock is held; its timeout bounds how long other declarations for that case wait.
+
+## Code
+
+- `internal/policy/step.go` — `StepHook`, `AllowAllSteps`, `WebhookStepHook`
+- `internal/steps/` — service, Postgres repo
+- `cmd/api/handlers/steps.go` — API
+- `sdk/mcp/steps.go` — MCP tools
+- `migrations/025_session_steps.*.sql`

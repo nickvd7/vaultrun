@@ -1,0 +1,212 @@
+package policy
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+// StepInput describes one business step an agent declares before it acts.
+//
+// Commands and file paths say *how* an agent works; a step says *what* it is
+// doing in the process ("assess claim", "pay out"). A step hook decides from
+// the activity and the case history whether this step may happen now, which
+// is what an external process model (for example a verified BPMN / Petri net)
+// needs to stop out-of-order or prohibited work.
+type StepInput struct {
+	SessionID uuid.UUID      `json:"session_id"`
+	CaseID    string         `json:"case_id"`
+	Activity  string         `json:"activity"`
+	History   []string       `json:"history"` // activities allowed earlier in this case, oldest first
+	Args      map[string]any `json:"args,omitempty"`
+	Actor     string         `json:"actor,omitempty"`
+}
+
+// StepDecision is the outcome of a step evaluation. Details is passed back to
+// the caller unchanged (e.g. the activities that would be allowed instead).
+type StepDecision struct {
+	Allowed bool            `json:"allowed"`
+	Reason  string          `json:"reason,omitempty"`
+	Details json.RawMessage `json:"details,omitempty"`
+}
+
+// StepHook is the extension point for step-level (process) policy.
+// It is separate from Hook so existing Hook implementations keep working.
+type StepHook interface {
+	EvalStep(ctx context.Context, in StepInput) StepDecision
+}
+
+// AllowAllSteps permits every step. Steps are still recorded and audited.
+type AllowAllSteps struct{}
+
+func (AllowAllSteps) EvalStep(_ context.Context, _ StepInput) StepDecision {
+	return StepDecision{Allowed: true}
+}
+
+// Webhook signature headers. The signature is
+// hex(HMAC-SHA256(secret, timestamp + "." + body)), so a receiver can reject
+// replays by checking the timestamp.
+const (
+	StepSignatureHeader = "X-VaultRun-Signature"
+	StepTimestampHeader = "X-VaultRun-Timestamp"
+
+	stepWebhookMaxResponse = 64 * 1024
+	defaultStepTimeout     = 2 * time.Second
+)
+
+// WebhookStepHook asks an HTTP endpoint whether a step may happen.
+//
+// It is fail-closed: a timeout, a transport error, a non-2xx status or a body
+// that is not a decision all deny the step. The endpoint receives StepInput as
+// JSON and answers {"allowed": bool, "reason": string, "details": any}.
+type WebhookStepHook struct {
+	url    string
+	secret []byte
+	token  string
+	client *http.Client
+	now    func() time.Time
+}
+
+// WebhookOptions are the optional settings of a WebhookStepHook.
+type WebhookOptions struct {
+	// Secret HMAC-signs each request (X-VaultRun-Signature). Empty = unsigned.
+	Secret string
+	// Token is sent as "Authorization: Bearer <token>" so the endpoint can use
+	// its own API-key authentication. Empty = no Authorization header.
+	Token string
+	// Timeout per request; zero means the default (2s).
+	Timeout time.Duration
+}
+
+// NewWebhookStepHook validates the URL and returns a hook.
+func NewWebhookStepHook(rawURL string, opts WebhookOptions) (*WebhookStepHook, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("step policy url must be an absolute http(s) URL")
+	}
+	if strings.ContainsAny(opts.Token, "\r\n") {
+		return nil, fmt.Errorf("step policy token must not contain line breaks")
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = defaultStepTimeout
+	}
+	return &WebhookStepHook{
+		url:    u.String(),
+		secret: []byte(opts.Secret),
+		token:  opts.Token,
+		client: &http.Client{
+			Timeout: timeout,
+			// Never follow redirects: the decision must come from the configured endpoint.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		now: time.Now,
+	}, nil
+}
+
+// SignStepBody returns the signature a receiver should expect for body at ts.
+func SignStepBody(secret []byte, ts string, body []byte) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(ts))
+	mac.Write([]byte("."))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecision {
+	if in.History == nil {
+		in.History = []string{}
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return deny("step policy: encode request failed")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
+	if err != nil {
+		return deny("step policy: build request failed")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if w.token != "" {
+		req.Header.Set("Authorization", "Bearer "+w.token)
+	}
+	if len(w.secret) > 0 {
+		ts := strconv.FormatInt(w.now().Unix(), 10)
+		req.Header.Set(StepTimestampHeader, ts)
+		req.Header.Set(StepSignatureHeader, SignStepBody(w.secret, ts, body))
+	}
+
+	resp, err := w.client.Do(req)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {
+			return deny("step policy unavailable: timeout")
+		}
+		return deny("step policy unavailable")
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, stepWebhookMaxResponse+1))
+	if err != nil {
+		return deny("step policy unavailable: read failed")
+	}
+	if len(raw) > stepWebhookMaxResponse {
+		return deny("step policy: response too large")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return deny(fmt.Sprintf("step policy unavailable: status %d", resp.StatusCode))
+	}
+
+	var out struct {
+		Allowed *bool           `json:"allowed"`
+		Reason  string          `json:"reason"`
+		Details json.RawMessage `json:"details"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Allowed == nil {
+		return deny("step policy: invalid decision")
+	}
+	d := StepDecision{Allowed: *out.Allowed, Reason: cleanReason(out.Reason)}
+	// Details are stored as jsonb, which cannot hold U+0000: drop them rather
+	// than fail the insert. The decision itself still stands.
+	if len(out.Details) > 0 && string(out.Details) != "null" && !bytes.Contains(out.Details, []byte(`\u0000`)) {
+		d.Details = out.Details
+	}
+	if !d.Allowed && d.Reason == "" {
+		d.Reason = "denied by step policy"
+	}
+	return d
+}
+
+const maxReasonBytes = 500
+
+// cleanReason drops NUL characters (Postgres text cannot store them) and cuts
+// the reason to maxReasonBytes on a rune boundary, so it stays valid UTF-8.
+func cleanReason(r string) string {
+	r = strings.ReplaceAll(r, "\x00", "")
+	if len(r) <= maxReasonBytes {
+		return r
+	}
+	cut := maxReasonBytes
+	for cut > 0 && !utf8.RuneStart(r[cut]) {
+		cut--
+	}
+	return r[:cut]
+}
+
+func deny(reason string) StepDecision { return StepDecision{Allowed: false, Reason: reason} }
+
+func isTimeout(err error) bool {
+	var t interface{ Timeout() bool }
+	return errors.As(err, &t) && t.Timeout()
+}

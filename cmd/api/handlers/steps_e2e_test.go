@@ -1,0 +1,275 @@
+//go:build integration
+
+package handlers_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/nickvd7/vaultrun/cmd/api/handlers"
+	"github.com/nickvd7/vaultrun/cmd/api/middleware"
+	"github.com/nickvd7/vaultrun/internal/audit"
+	"github.com/nickvd7/vaultrun/internal/config"
+	"github.com/nickvd7/vaultrun/internal/policy"
+	"github.com/nickvd7/vaultrun/internal/steps"
+	"github.com/nickvd7/vaultrun/internal/workspace"
+)
+
+// orderPolicyServer is a stand-in for a process-model service (e.g. Praitos
+// guard): it allows activities only in a fixed order and lists the next one.
+func orderPolicyServer(t *testing.T, order ...string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in policy.StepInput
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		next := ""
+		if len(in.History) < len(order) {
+			next = order[len(in.History)]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if in.Activity == next {
+			_ = json.NewEncoder(w).Encode(map[string]any{"allowed": true})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"allowed": false,
+			"reason":  fmt.Sprintf("%q is not allowed here", in.Activity),
+			"details": map[string]any{"allowedNext": []string{next}},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func stepsRouter(t *testing.T, hook policy.StepHook) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	cfg := &config.Config{
+		Auth:      config.AuthConfig{MasterKey: testMasterKey},
+		Workspace: config.WorkspaceConfig{BaseDir: os.TempDir(), MaxFileMB: 100},
+	}
+	al := audit.New(testDB, testHMACKey)
+	hub := handlers.NewHub(testDB, nil, workspace.New(cfg.Workspace.BaseDir), nil, al, cfg,
+		policy.AllowAll{}, nil, nil, nil, nil)
+	api := r.Group("/api/v1", middleware.APIKeyAuth(testDB, testMasterKey, nil))
+	keysH := handlers.NewKeyHandler(hub)
+	api.POST("/keys", keysH.Create)
+	stepsH := handlers.NewStepsHandler(hub, steps.NewService(steps.NewPGRepo(testDB), hook))
+	api.POST("/sessions/:id/steps", stepsH.Declare)
+	api.GET("/sessions/:id/steps", stepsH.List)
+	return r
+}
+
+func truncateStepTables(t *testing.T) {
+	t.Helper()
+	truncateFeatureTables(t)
+	if _, err := testDB.Exec(`TRUNCATE session_steps`); err != nil {
+		t.Fatalf("truncate session_steps: %v", err)
+	}
+}
+
+type stepResp struct {
+	Allowed bool            `json:"allowed"`
+	Reason  string          `json:"reason"`
+	History []string        `json:"history"`
+	CaseID  string          `json:"case_id"`
+	Details json.RawMessage `json:"details"`
+	Step    steps.Record    `json:"step"`
+}
+
+func declare(t *testing.T, r *gin.Engine, key string, sid uuid.UUID, body string) (int, stepResp) {
+	t.Helper()
+	w := rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", body, keyHdr(key))
+	var out stepResp
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+func TestStepsOrderEnforcedAndAudited(t *testing.T) {
+	truncateStepTables(t)
+	srv := orderPolicyServer(t, "register claim", "assess claim", "pay out")
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := stepsRouter(t, hook)
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+
+	code, res := declare(t, r, key, sid, `{"case_id":"claim-42","activity":"register claim"}`)
+	if code != http.StatusOK || !res.Allowed || res.Step.Seq != 1 {
+		t.Fatalf("register: %d %+v", code, res)
+	}
+
+	code, res = declare(t, r, key, sid, `{"case_id":"claim-42","activity":"pay out","args":{"amount":1200}}`)
+	if code != http.StatusForbidden || res.Allowed {
+		t.Fatalf("pay out before assess must be denied: %d %+v", code, res)
+	}
+	if res.Reason == "" || string(res.Details) == "" || res.Step.Seq != 2 {
+		t.Fatalf("deny must carry reason, details and seq: %+v", res)
+	}
+	if len(res.History) != 1 || res.History[0] != "register claim" {
+		t.Fatalf("denied step leaked into history: %v", res.History)
+	}
+
+	for _, a := range []string{"assess claim", "pay out"} {
+		code, res = declare(t, r, key, sid, fmt.Sprintf(`{"case_id":"claim-42","activity":%q}`, a))
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d %+v", a, code, res)
+		}
+	}
+	if len(res.History) != 3 || res.Step.Seq != 4 {
+		t.Fatalf("final history/seq: %v %d", res.History, res.Step.Seq)
+	}
+
+	// List returns all four declarations, denial included.
+	w := rec(r, "GET", "/api/v1/sessions/"+sid.String()+"/steps?case_id=claim-42", "", keyHdr(key))
+	var list struct {
+		Steps []steps.Record `json:"steps"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Steps) != 4 {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	if list.Steps[1].Allowed || string(list.Steps[1].Args) != `{"amount":1200}` {
+		t.Fatalf("stored denial: %+v args=%s", list.Steps[1], list.Steps[1].Args)
+	}
+
+	// Every decision is in the audit log, chained and signed.
+	var counts []struct {
+		Action string `db:"action"`
+		N      int    `db:"n"`
+	}
+	if err := testDB.Select(&counts, `
+		SELECT action, COUNT(*) AS n FROM audit_logs
+		WHERE session_id = $1 AND action LIKE 'step.%' GROUP BY action ORDER BY action`, sid); err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 2 || counts[0].Action != "step.allowed" || counts[0].N != 3 ||
+		counts[1].Action != "step.denied" || counts[1].N != 1 {
+		t.Fatalf("audit counts: %+v", counts)
+	}
+	var unsigned int
+	if err := testDB.Get(&unsigned, `
+		SELECT COUNT(*) FROM audit_logs
+		WHERE session_id = $1 AND action LIKE 'step.%' AND (seq IS NULL OR sig = '')`, sid); err != nil {
+		t.Fatal(err)
+	}
+	if unsigned != 0 {
+		t.Fatalf("%d step audit entries are not chained/signed", unsigned)
+	}
+}
+
+func TestStepsFailClosedWhenPolicyDown(t *testing.T) {
+	truncateStepTables(t)
+	srv := orderPolicyServer(t, "register claim")
+	url := srv.URL
+	srv.Close()
+	hook, _ := policy.NewWebhookStepHook(url, policy.WebhookOptions{Timeout: 300 * time.Millisecond})
+	r := stepsRouter(t, hook)
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+
+	code, res := declare(t, r, key, sid, `{"activity":"register claim"}`)
+	if code != http.StatusForbidden || res.Allowed || res.Reason == "" {
+		t.Fatalf("policy down must deny: %d %+v", code, res)
+	}
+	if res.CaseID != sid.String() {
+		t.Fatalf("case should default to session id, got %q", res.CaseID)
+	}
+}
+
+func TestStepsAccessAndValidation(t *testing.T) {
+	truncateStepTables(t)
+	r := stepsRouter(t, nil)
+	ownerKey, owner := issueKey(t, r, "owner")
+	otherKey, _ := issueKey(t, r, "other")
+	sid := seedFeatureSession(t, owner, nil, false)
+
+	if code, _ := declare(t, r, otherKey, sid, `{"activity":"x"}`); code != http.StatusNotFound {
+		t.Fatalf("foreign session: want 404, got %d", code)
+	}
+	w := rec(r, "GET", "/api/v1/sessions/"+sid.String()+"/steps", "", keyHdr(otherKey))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("foreign list: want 404, got %d", w.Code)
+	}
+	for _, body := range []string{`{}`, `{"activity":"   "}`, `not json`} {
+		if code, _ := declare(t, r, ownerKey, sid, body); code != http.StatusBadRequest {
+			t.Fatalf("body %s: want 400, got %d", body, code)
+		}
+	}
+	if code, _ := declare(t, r, ownerKey, uuid.New(), `{"activity":"x"}`); code != http.StatusNotFound {
+		t.Fatalf("unknown session: want 404, got %d", code)
+	}
+	w = rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", `{"activity":"x"}`, nil)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("no key: want 401, got %d", w.Code)
+	}
+	// NUL characters: a clean 400, never a 500 that leaves the attempt unaudited.
+	for _, body := range []string{`{"activity":"a\u0000b"}`, `{"activity":"x","case_id":"c\u0000"}`,
+		`{"activity":"x","args":{"k":"v\u0000"}}`} {
+		if code, _ := declare(t, r, ownerKey, sid, body); code != http.StatusBadRequest {
+			t.Fatalf("body %s: want 400, got %d", body, code)
+		}
+	}
+	w = rec(r, "GET", "/api/v1/sessions/"+sid.String()+"/steps?case_id=%00", "", keyHdr(ownerKey))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("list NUL case: want 400, got %d", w.Code)
+	}
+	// A stopped session cannot declare steps.
+	if _, err := testDB.Exec(`UPDATE sessions SET stopped_at = NOW(), status = 'stopped' WHERE id = $1`, sid); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := declare(t, r, ownerKey, sid, `{"activity":"x"}`); code != http.StatusConflict {
+		t.Fatalf("stopped session: want 409, got %d", code)
+	}
+}
+
+// The advisory lock serializes one case: concurrent declarations get distinct
+// sequence numbers and the order policy allows the first step exactly once.
+func TestStepsConcurrentDeclarationsSerialized(t *testing.T) {
+	truncateStepTables(t)
+	srv := orderPolicyServer(t, "register claim", "assess claim")
+	hook, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: 2 * time.Second})
+	r := stepsRouter(t, hook)
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	allowed := 0
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, _ := declare(t, r, key, sid, `{"case_id":"c1","activity":"register claim"}`)
+			if code == http.StatusOK {
+				mu.Lock()
+				allowed++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if allowed != 1 {
+		t.Fatalf("allowed %d times, want exactly 1", allowed)
+	}
+	var n, distinct int
+	_ = testDB.Get(&n, `SELECT COUNT(*) FROM session_steps WHERE session_id=$1 AND case_id='c1'`, sid)
+	_ = testDB.Get(&distinct, `SELECT COUNT(DISTINCT seq) FROM session_steps WHERE session_id=$1 AND case_id='c1'`, sid)
+	if n != 12 || distinct != 12 {
+		t.Fatalf("rows=%d distinct seq=%d, want 12/12", n, distinct)
+	}
+}

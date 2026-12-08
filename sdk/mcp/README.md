@@ -3,7 +3,7 @@
 Model Context Protocol server that exposes all VaultRun capabilities as tools.
 Works with Claude Desktop, Claude Code, OpenAI, OpenRouter, and any MCP-compatible platform.
 
-**72 tools · stdio + HTTP transports · AWS · databases · GitHub CI · Flowd (opt-in)**
+**74 tools · stdio + HTTP transports · AWS · databases · GitHub CI · Flowd (opt-in)**
 
 ## Build
 
@@ -117,7 +117,7 @@ VAULTRUN_API_KEY=vr_yourkeyhere \
 
 ## All tools
 
-Core: **72 tools**. With `MCP_FLOWD_ENABLED=true`: **78 tools**.
+Core: **74 tools**. With `MCP_FLOWD_ENABLED=true`: **80 tools**.
 
 ### Sandbox (14 tools)
 

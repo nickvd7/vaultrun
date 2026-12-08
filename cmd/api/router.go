@@ -29,6 +29,7 @@ import (
 	"github.com/nickvd7/vaultrun/internal/replay"
 	"github.com/nickvd7/vaultrun/internal/runner"
 	"github.com/nickvd7/vaultrun/internal/secrets"
+	"github.com/nickvd7/vaultrun/internal/steps"
 	"github.com/nickvd7/vaultrun/internal/templates"
 	"github.com/nickvd7/vaultrun/internal/verify"
 	"github.com/nickvd7/vaultrun/internal/warmpool"
@@ -311,6 +312,11 @@ func newRouter(
 	authGroup.POST("/verify/evidence", verifyH.Evidence)
 	authGroup.GET("/verifications/:id/evidence", verifyH.GetEvidence)
 	authGroup.GET("/sessions/:id/verifications", verifyH.ListBySession)
+
+	// Business steps — declare a process step; the step policy allows or denies it
+	stepsH := handlers.NewStepsHandler(hub, steps.NewService(steps.NewPGRepo(db), ent.stepHook))
+	authGroup.POST("/sessions/:id/steps", stepsH.Declare)
+	authGroup.GET("/sessions/:id/steps", stepsH.List)
 
 	// Natural Language Policy endpoints — LLM-powered policy generation
 	nlPolicyH := handlers.NewNLPolicyHandler(hub)

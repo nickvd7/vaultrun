@@ -727,6 +727,8 @@ func toolDefinitions() []mcpTool {
 
 	// Post-run verification checkpoints.
 	tools = append(tools, verifyToolDefinitions()...)
+	// Business steps checked by the step policy.
+	tools = append(tools, stepsToolDefinitions()...)
 	// Persistent agent memory in sandbox workspace.
 	tools = append(tools, memoryToolDefinitions()...)
 
@@ -870,6 +872,10 @@ func (s *server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 
 	case "verify_checkpoint":
 		return s.toolVerifyCheckpoint(ctx, args)
+	case "declare_step":
+		return s.toolDeclareStep(ctx, args)
+	case "list_steps":
+		return s.toolListSteps(ctx, args)
 	case "verify_controls":
 		return s.toolVerifyControls(ctx, args)
 	case "verify_evidence":

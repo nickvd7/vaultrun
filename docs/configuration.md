@@ -264,6 +264,10 @@ At the per-actor session limit the API answers 429.
 |---|---|---|
 | `MASTER_API_KEY` | | Bootstrap key for `POST /api/v1/keys`. Used only to create the first API key. **Rotate or clear after bootstrapping.** Generate with `openssl rand -hex 32`. |
 | `OPA_POLICY_FILE` | | Path to an OPA/Rego policy file for command-level allow/deny decisions. Empty = AllowAll (every command permitted). |
+| `STEP_POLICY_URL` | | HTTP(S) endpoint asked whether a declared business step may happen (`POST /api/v1/sessions/:id/steps`). Fail-closed. Empty = every step is allowed (still recorded and audited). See [features/step-policy.md](features/step-policy.md). |
+| `STEP_POLICY_SECRET` | | HMAC-SHA256 key that signs step policy requests (`X-VaultRun-Signature`, `X-VaultRun-Timestamp`). Strongly recommended when `STEP_POLICY_URL` is set. |
+| `STEP_POLICY_TOKEN` | | Sent as `Authorization: Bearer <token>` so the policy endpoint can authenticate VaultRun with its own API key (e.g. a Praitos API key). |
+| `STEP_POLICY_TIMEOUT_MS` | `2000` | Timeout for one step policy request; a timeout denies the step. |
 
 ---
 

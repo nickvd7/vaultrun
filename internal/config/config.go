@@ -132,6 +132,8 @@ type AuthConfig struct {
 	StepPolicySecret    string // STEP_POLICY_SECRET (HMAC-signs requests; optional)
 	StepPolicyToken     string // STEP_POLICY_TOKEN (sent as Authorization: Bearer; optional)
 	StepPolicyTimeoutMs int    // STEP_POLICY_TIMEOUT_MS (default 2000)
+	// STEP_POLICY_VERIFY_RESPONSE: deny unless the answer is signed for this request.
+	StepPolicyVerifyResponse bool
 }
 
 // SSOConfig holds configuration for OIDC and SAML SSO providers.
@@ -318,6 +320,7 @@ func Load() (*Config, error) {
 				}
 				return v
 			}(),
+			StepPolicyVerifyResponse: func() bool { v, _ := strconv.ParseBool(getEnv("STEP_POLICY_VERIFY_RESPONSE", "false")); return v }(),
 		},
 		SSO: func() SSOConfig {
 			oidcIssuer := getEnv("OIDC_ISSUER_URL", "")

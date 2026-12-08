@@ -15,9 +15,10 @@ func stepHookFromConfig(cfg *config.Config) (policy.StepHook, error) {
 		return nil, nil
 	}
 	h, err := policy.NewWebhookStepHook(cfg.Auth.StepPolicyURL, policy.WebhookOptions{
-		Secret:  cfg.Auth.StepPolicySecret,
-		Token:   cfg.Auth.StepPolicyToken,
-		Timeout: time.Duration(cfg.Auth.StepPolicyTimeoutMs) * time.Millisecond,
+		Secret:         cfg.Auth.StepPolicySecret,
+		Token:          cfg.Auth.StepPolicyToken,
+		Timeout:        time.Duration(cfg.Auth.StepPolicyTimeoutMs) * time.Millisecond,
+		VerifyResponse: cfg.Auth.StepPolicyVerifyResponse,
 	})
 	if err != nil {
 		return nil, err
@@ -25,6 +26,7 @@ func stepHookFromConfig(cfg *config.Config) (policy.StepHook, error) {
 	if cfg.Auth.StepPolicySecret == "" {
 		slog.Warn("STEP_POLICY_SECRET not set — step policy requests are unsigned")
 	}
-	slog.Info("step policy webhook enabled", "timeout_ms", cfg.Auth.StepPolicyTimeoutMs)
+	slog.Info("step policy webhook enabled", "timeout_ms", cfg.Auth.StepPolicyTimeoutMs,
+		"verify_response", cfg.Auth.StepPolicyVerifyResponse)
 	return h, nil
 }

@@ -22,12 +22,13 @@ The policy is usually a process-model service — for example a verified BPMN/Pe
 | `STEP_POLICY_SECRET` | — | Signs requests (recommended). |
 | `STEP_POLICY_TOKEN` | — | Sent as `Authorization: Bearer <token>`, for endpoints with their own API keys. |
 | `STEP_POLICY_TIMEOUT_MS` | `2000` | Per-request timeout. |
+| `STEP_POLICY_VERIFY_RESPONSE` | `false` | Deny every step whose answer is not signed for its request (see below). Needs `STEP_POLICY_SECRET`. |
 
 An enterprise overlay may supply its own hook instead (`enterpriseHooks.stepHook`, `policy.StepHook`).
 
 ### Fail-closed
 
-Every failure denies the step, with a reason: timeout, unreachable endpoint, non-2xx status, a redirect (never followed), a response over 64 KB, or a body without a boolean `allowed`.
+Every failure denies the step, with a reason: timeout, unreachable endpoint, non-2xx status, a redirect (never followed), a response over 64 KB, a body without a boolean `allowed`, or (with `STEP_POLICY_VERIFY_RESPONSE`) an answer that is not signed for this request.
 
 ## Policy endpoint contract
 
@@ -40,9 +41,12 @@ VaultRun sends `POST <STEP_POLICY_URL>` with `Content-Type: application/json`:
   "activity": "pay out",
   "history": ["register claim", "assess claim"],
   "args": {"amount": 1200},
-  "actor": "<api key id>"
+  "actor": "<api key id>",
+  "nonce": "9f0c…"
 }
 ```
+
+`nonce` is present on signed requests only: 128 random bits, new for every request.
 
 With a token, `Authorization: Bearer <token>` is added. With a secret, two headers are added:
 
@@ -50,6 +54,23 @@ With a token, `Authorization: Bearer <token>` is added. With a secret, two heade
 - `X-VaultRun-Signature`: `sha256=` + hex(HMAC-SHA256(secret, timestamp + "." + raw body))
 
 Verify the signature over the raw body and reject old timestamps to stop replays.
+Because of the nonce no two requests share a signature, so a receiver can also
+refuse a signature it has already seen within its timestamp window: that stops
+a captured request from being replayed while it is still fresh.
+
+### Signed answers
+
+With `STEP_POLICY_VERIFY_RESPONSE=true` VaultRun only accepts an answer that
+carries
+
+- `X-VaultRun-Response-Signature`: `sha256=` + hex(HMAC-SHA256(secret, "response." + request signature + "." + raw response body))
+
+where the request signature is the exact `X-VaultRun-Signature` value of the
+request being answered. A missing or wrong signature denies the step. This
+binds the decision to one request: a recorded "allowed" cannot be replayed as
+the answer to another step, and nobody between VaultRun and the endpoint can
+turn a "no" into a "yes" without the secret. Keep it off for endpoints that do
+not sign their answers.
 
 The endpoint answers `2xx` with:
 

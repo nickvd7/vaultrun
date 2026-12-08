@@ -108,6 +108,7 @@ is used (jobs are lost on restart).
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker daemon address. Compose points it at the docker guard (`unix:///run/vaultrun-docker/docker.sock`), which holds the real socket ([security.md](security.md#docker-socket-the-docker-guard)) |
 | `DOCKER_CONTAINER_PREFIX` | `vaultrun` | Prefix for container names |
 | `DOCKER_DEFAULT_IMAGE` | `python:3.12-slim` | Default container image when a session doesn't specify one |
+| `VR_EXEC_BINARY` | | Static Linux binary mounted into every sandbox as the run supervisor (`/.vaultrun/vr-exec`), which stops commands at their timeout. Empty = the API binary itself when it is a Linux build. An API built for another OS (run natively on macOS) cannot supervise Linux sandboxes; point this at `CGO_ENABLED=0 GOOS=linux GOARCH=<daemon arch> go build ./cmd/vr-exec`, or run timeouts will not stop commands. |
 | `DOCKER_IDLE_TIMEOUT_MINS` | `30` | Minutes of inactivity before a session container is stopped (workspace preserved) |
 | `DOCKER_IMAGE_ALLOWLIST` | | Comma-separated list of permitted container images. Empty = allow any image. **Restrict this in production.** |
 

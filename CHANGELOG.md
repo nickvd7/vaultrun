@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+- **Step policy: replay protection and signed answers.** Signed step-policy requests carry a random `nonce`, so no two requests share a signature and a receiver can refuse one it has already seen. With `STEP_POLICY_VERIFY_RESPONSE=true` VaultRun also requires `X-VaultRun-Response-Signature` (HMAC over the request signature and the answer body) and denies the step without it, so a recorded or altered answer cannot pass for the decision on another step. Off by default; needs `STEP_POLICY_SECRET`. See [docs/features/step-policy.md](docs/features/step-policy.md).
+
 ### Fixed
 - **Commands run when the API is not a Linux binary.** The API installed its own binary into every sandbox as the run supervisor. Built for macOS (the API run natively, without Docker for itself), that binary could not run in the Linux sandbox, and every command failed with `exec format error`. The API now uses itself only when it is a Linux build. Otherwise it warns that run timeouts will not stop commands, unless `VR_EXEC_BINARY` names a static Linux build of `cmd/vr-exec`.
 - **`make prod-up` warns that it builds the community API.** With OIDC or SAML configured it stops, so an enterprise image already in the project is not replaced. `make prod-up PROD_UP_COMMUNITY=1` builds anyway. `make help` says the same.

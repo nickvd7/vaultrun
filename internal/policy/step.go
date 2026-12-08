@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,10 @@ type StepInput struct {
 	History   []string       `json:"history"` // activities allowed earlier in this case, oldest first
 	Args      map[string]any `json:"args,omitempty"`
 	Actor     string         `json:"actor,omitempty"`
+	// Nonce is set by WebhookStepHook on signed requests: a fresh random value
+	// per request, so two requests never carry the same signature and a
+	// receiver can refuse a signature it has seen before.
+	Nonce string `json:"nonce,omitempty"`
 }
 
 // StepDecision is the outcome of a step evaluation. Details is passed back to
@@ -59,10 +64,17 @@ func (AllowAllSteps) EvalStep(_ context.Context, _ StepInput) StepDecision {
 
 // Webhook signature headers. The signature is
 // hex(HMAC-SHA256(secret, timestamp + "." + body)), so a receiver can reject
-// replays by checking the timestamp.
+// replays by checking the timestamp and refusing a signature it has already
+// seen (the body carries a random nonce, so every request is unique).
+//
+// StepResponseSignatureHeader is the receiver's answer signature:
+// hex(HMAC-SHA256(secret, "response." + request signature + "." + response
+// body)). It binds the decision to this one request, so a recorded "allowed"
+// cannot be passed off as the answer to another step.
 const (
-	StepSignatureHeader = "X-VaultRun-Signature"
-	StepTimestampHeader = "X-VaultRun-Timestamp"
+	StepSignatureHeader         = "X-VaultRun-Signature"
+	StepTimestampHeader         = "X-VaultRun-Timestamp"
+	StepResponseSignatureHeader = "X-VaultRun-Response-Signature"
 
 	stepWebhookMaxResponse = 64 * 1024
 	defaultStepTimeout     = 2 * time.Second
@@ -74,11 +86,12 @@ const (
 // that is not a decision all deny the step. The endpoint receives StepInput as
 // JSON and answers {"allowed": bool, "reason": string, "details": any}.
 type WebhookStepHook struct {
-	url    string
-	secret []byte
-	token  string
-	client *http.Client
-	now    func() time.Time
+	url            string
+	secret         []byte
+	token          string
+	verifyResponse bool
+	client         *http.Client
+	now            func() time.Time
 }
 
 // WebhookOptions are the optional settings of a WebhookStepHook.
@@ -90,6 +103,9 @@ type WebhookOptions struct {
 	Token string
 	// Timeout per request; zero means the default (2s).
 	Timeout time.Duration
+	// VerifyResponse denies every step whose answer does not carry a valid
+	// StepResponseSignatureHeader. Needs Secret.
+	VerifyResponse bool
 }
 
 // NewWebhookStepHook validates the URL and returns a hook.
@@ -101,14 +117,18 @@ func NewWebhookStepHook(rawURL string, opts WebhookOptions) (*WebhookStepHook, e
 	if strings.ContainsAny(opts.Token, "\r\n") {
 		return nil, fmt.Errorf("step policy token must not contain line breaks")
 	}
+	if opts.VerifyResponse && opts.Secret == "" {
+		return nil, fmt.Errorf("verifying step policy responses needs a secret")
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = defaultStepTimeout
 	}
 	return &WebhookStepHook{
-		url:    u.String(),
-		secret: []byte(opts.Secret),
-		token:  opts.Token,
+		url:            u.String(),
+		secret:         []byte(opts.Secret),
+		token:          opts.Token,
+		verifyResponse: opts.VerifyResponse,
 		client: &http.Client{
 			Timeout: timeout,
 			// Never follow redirects: the decision must come from the configured endpoint.
@@ -127,9 +147,36 @@ func SignStepBody(secret []byte, ts string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
+// SignStepResponse returns the answer signature a receiver sends for the
+// request signed with requestSig.
+func SignStepResponse(secret []byte, requestSig string, body []byte) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("response."))
+	mac.Write([]byte(requestSig))
+	mac.Write([]byte("."))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func newNonce() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
 func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecision {
 	if in.History == nil {
 		in.History = []string{}
+	}
+	in.Nonce = ""
+	if len(w.secret) > 0 {
+		nonce, err := newNonce()
+		if err != nil {
+			return deny("step policy: no randomness for the request nonce")
+		}
+		in.Nonce = nonce
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -143,10 +190,12 @@ func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecisi
 	if w.token != "" {
 		req.Header.Set("Authorization", "Bearer "+w.token)
 	}
+	var reqSig string
 	if len(w.secret) > 0 {
 		ts := strconv.FormatInt(w.now().Unix(), 10)
+		reqSig = SignStepBody(w.secret, ts, body)
 		req.Header.Set(StepTimestampHeader, ts)
-		req.Header.Set(StepSignatureHeader, SignStepBody(w.secret, ts, body))
+		req.Header.Set(StepSignatureHeader, reqSig)
 	}
 
 	resp, err := w.client.Do(req)
@@ -166,6 +215,12 @@ func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecisi
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return deny(fmt.Sprintf("step policy unavailable: status %d", resp.StatusCode))
+	}
+	if w.verifyResponse {
+		want := SignStepResponse(w.secret, reqSig, raw)
+		if !hmac.Equal([]byte(resp.Header.Get(StepResponseSignatureHeader)), []byte(want)) {
+			return deny("step policy: answer not signed for this request")
+		}
 	}
 
 	var out struct {

@@ -240,3 +240,106 @@ func TestWebhookSanitizesReasonAndDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestWebhookSignedRequestsCarryAFreshNonce(t *testing.T) {
+	var nonces []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in policy.StepInput
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		nonces = append(nonces, in.Nonce)
+		_, _ = io.WriteString(w, `{"allowed": true}`)
+	}))
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Secret: "s", Timeout: time.Second})
+	in := stepInput()
+	in.Nonce = "caller-chosen"
+	h.EvalStep(context.Background(), in)
+	h.EvalStep(context.Background(), in)
+	if len(nonces) != 2 || len(nonces[0]) != 32 || nonces[0] == nonces[1] || nonces[0] == "caller-chosen" {
+		t.Fatalf("want two fresh 128-bit nonces, got %q", nonces)
+	}
+
+	unsigned, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	nonces = nil
+	unsigned.EvalStep(context.Background(), in)
+	if nonces[0] != "" {
+		t.Fatalf("unsigned request carried a nonce: %q", nonces[0])
+	}
+}
+
+// signedPolicy answers like a receiver that signs its answers; tamper lets a
+// test break the signature or the body after signing.
+func signedPolicy(t *testing.T, secret string, answer string, tamper func(sig, body string) (string, string)) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := answer
+		sig := policy.SignStepResponse([]byte(secret), r.Header.Get(policy.StepSignatureHeader), []byte(body))
+		if tamper != nil {
+			sig, body = tamper(sig, body)
+		}
+		if sig != "" {
+			w.Header().Set(policy.StepResponseSignatureHeader, sig)
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+}
+
+func TestWebhookVerifiesSignedAnswers(t *testing.T) {
+	srv := signedPolicy(t, "s", `{"allowed": true}`, nil)
+	defer srv.Close()
+	h, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Secret: "s", VerifyResponse: true, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := h.EvalStep(context.Background(), stepInput()); !d.Allowed {
+		t.Fatalf("signed answer refused: %+v", d)
+	}
+}
+
+func TestWebhookDeniesUnboundAnswers(t *testing.T) {
+	recorded := ""
+	cases := map[string]func(sig, body string) (string, string){
+		"missing": func(_, body string) (string, string) { return "", body },
+		"wrong secret": func(_, body string) (string, string) {
+			return policy.SignStepResponse([]byte("other"), "x", []byte(body)), body
+		},
+		"body changed":   func(sig, _ string) (string, string) { return sig, `{"allowed": true }` },
+		"garbage header": func(_, body string) (string, string) { return "sha256=00", body },
+		// An answer recorded for an earlier request, replayed for this one.
+		"replayed": func(sig, body string) (string, string) {
+			if recorded == "" {
+				recorded = sig
+			}
+			return recorded, body
+		},
+	}
+	for name, tamper := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := signedPolicy(t, "s", `{"allowed": true}`, tamper)
+			defer srv.Close()
+			h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Secret: "s", VerifyResponse: true, Timeout: time.Second})
+			if name == "replayed" {
+				recorded = ""
+				if d := h.EvalStep(context.Background(), stepInput()); !d.Allowed {
+					t.Fatalf("first answer should verify: %+v", d)
+				}
+			}
+			d := h.EvalStep(context.Background(), stepInput())
+			if d.Allowed || !strings.Contains(d.Reason, "not signed for this request") {
+				t.Fatalf("want deny, got %+v", d)
+			}
+		})
+	}
+}
+
+func TestWebhookIgnoresAnswerSignatureUnlessAsked(t *testing.T) {
+	srv := signedPolicy(t, "s", `{"allowed": true}`, func(_, body string) (string, string) { return "", body })
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Secret: "s", Timeout: time.Second})
+	if d := h.EvalStep(context.Background(), stepInput()); !d.Allowed {
+		t.Fatalf("unsigned answer refused without VerifyResponse: %+v", d)
+	}
+	if _, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{VerifyResponse: true}); err == nil {
+		t.Fatal("VerifyResponse without a secret must be refused")
+	}
+}

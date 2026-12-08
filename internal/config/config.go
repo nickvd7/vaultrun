@@ -118,6 +118,7 @@ type AuthConfig struct {
 	// happen (POST /sessions/:id/steps). Empty URL = every step is allowed.
 	StepPolicyURL       string // STEP_POLICY_URL
 	StepPolicySecret    string // STEP_POLICY_SECRET (HMAC-signs requests; optional)
+	StepPolicyToken     string // STEP_POLICY_TOKEN (sent as Authorization: Bearer; optional)
 	StepPolicyTimeoutMs int    // STEP_POLICY_TIMEOUT_MS (default 2000)
 }
 
@@ -264,6 +265,7 @@ func Load() (*Config, error) {
 
 			StepPolicyURL:    getEnv("STEP_POLICY_URL", ""),
 			StepPolicySecret: getEnv("STEP_POLICY_SECRET", ""),
+			StepPolicyToken:  getEnv("STEP_POLICY_TOKEN", ""),
 			StepPolicyTimeoutMs: func() int {
 				v, err := strconv.Atoi(getEnv("STEP_POLICY_TIMEOUT_MS", "2000"))
 				if err != nil || v <= 0 {

@@ -14,8 +14,11 @@ func stepHookFromConfig(cfg *config.Config) (policy.StepHook, error) {
 	if cfg.Auth.StepPolicyURL == "" {
 		return nil, nil
 	}
-	h, err := policy.NewWebhookStepHook(cfg.Auth.StepPolicyURL, cfg.Auth.StepPolicySecret,
-		time.Duration(cfg.Auth.StepPolicyTimeoutMs)*time.Millisecond)
+	h, err := policy.NewWebhookStepHook(cfg.Auth.StepPolicyURL, policy.WebhookOptions{
+		Secret:  cfg.Auth.StepPolicySecret,
+		Token:   cfg.Auth.StepPolicyToken,
+		Timeout: time.Duration(cfg.Auth.StepPolicyTimeoutMs) * time.Millisecond,
+	})
 	if err != nil {
 		return nil, err
 	}

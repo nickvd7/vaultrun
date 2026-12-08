@@ -101,7 +101,7 @@ func declare(t *testing.T, r *gin.Engine, key string, sid uuid.UUID, body string
 func TestStepsOrderEnforcedAndAudited(t *testing.T) {
 	truncateStepTables(t)
 	srv := orderPolicyServer(t, "register claim", "assess claim", "pay out")
-	hook, err := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestStepsFailClosedWhenPolicyDown(t *testing.T) {
 	srv := orderPolicyServer(t, "register claim")
 	url := srv.URL
 	srv.Close()
-	hook, _ := policy.NewWebhookStepHook(url, "", 300*time.Millisecond)
+	hook, _ := policy.NewWebhookStepHook(url, policy.WebhookOptions{Timeout: 300 * time.Millisecond})
 	r := stepsRouter(t, hook)
 	key, principal := issueKey(t, r, "agent")
 	sid := seedFeatureSession(t, principal, nil, false)
@@ -224,7 +224,7 @@ func TestStepsAccessAndValidation(t *testing.T) {
 func TestStepsConcurrentDeclarationsSerialized(t *testing.T) {
 	truncateStepTables(t)
 	srv := orderPolicyServer(t, "register claim", "assess claim")
-	hook, _ := policy.NewWebhookStepHook(srv.URL, "", 2*time.Second)
+	hook, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: 2 * time.Second})
 	r := stepsRouter(t, hook)
 	key, principal := issueKey(t, r, "agent")
 	sid := seedFeatureSession(t, principal, nil, false)

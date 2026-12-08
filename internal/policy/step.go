@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,23 +75,39 @@ const (
 type WebhookStepHook struct {
 	url    string
 	secret []byte
+	token  string
 	client *http.Client
 	now    func() time.Time
 }
 
-// NewWebhookStepHook validates the URL and returns a hook. A zero timeout
-// means the default (2s). An empty secret sends unsigned requests.
-func NewWebhookStepHook(rawURL, secret string, timeout time.Duration) (*WebhookStepHook, error) {
+// WebhookOptions are the optional settings of a WebhookStepHook.
+type WebhookOptions struct {
+	// Secret HMAC-signs each request (X-VaultRun-Signature). Empty = unsigned.
+	Secret string
+	// Token is sent as "Authorization: Bearer <token>" so the endpoint can use
+	// its own API-key authentication. Empty = no Authorization header.
+	Token string
+	// Timeout per request; zero means the default (2s).
+	Timeout time.Duration
+}
+
+// NewWebhookStepHook validates the URL and returns a hook.
+func NewWebhookStepHook(rawURL string, opts WebhookOptions) (*WebhookStepHook, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("step policy url must be an absolute http(s) URL")
 	}
+	if strings.ContainsAny(opts.Token, "\r\n") {
+		return nil, fmt.Errorf("step policy token must not contain line breaks")
+	}
+	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = defaultStepTimeout
 	}
 	return &WebhookStepHook{
 		url:    u.String(),
-		secret: []byte(secret),
+		secret: []byte(opts.Secret),
+		token:  opts.Token,
 		client: &http.Client{
 			Timeout: timeout,
 			// Never follow redirects: the decision must come from the configured endpoint.
@@ -122,6 +139,9 @@ func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecisi
 		return deny("step policy: build request failed")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if w.token != "" {
+		req.Header.Set("Authorization", "Bearer "+w.token)
+	}
 	if len(w.secret) > 0 {
 		ts := strconv.FormatInt(w.now().Unix(), 10)
 		req.Header.Set(StepTimestampHeader, ts)

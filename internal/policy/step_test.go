@@ -34,7 +34,7 @@ func TestAllowAllSteps(t *testing.T) {
 
 func TestNewWebhookStepHookRejectsBadURL(t *testing.T) {
 	for _, u := range []string{"", "ftp://x", "localhost:9000", "/relative", "http://"} {
-		if _, err := policy.NewWebhookStepHook(u, "", 0); err == nil {
+		if _, err := policy.NewWebhookStepHook(u, policy.WebhookOptions{Timeout: 0}); err == nil {
 			t.Errorf("url %q: expected error", u)
 		}
 	}
@@ -51,7 +51,7 @@ func TestWebhookAllowsAndPassesInput(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	h, err := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	h, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestWebhookSendsEmptyHistoryAsArray(t *testing.T) {
 		_, _ = io.WriteString(w, `{"allowed": true}`)
 	}))
 	defer srv.Close()
-	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
 	in := stepInput()
 	in.History = nil
 	h.EvalStep(context.Background(), in)
@@ -89,7 +89,7 @@ func TestWebhookDenyCarriesReason(t *testing.T) {
 		_, _ = io.WriteString(w, `{"allowed": false, "reason": "pay out needs approval first"}`)
 	}))
 	defer srv.Close()
-	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
 	d := h.EvalStep(context.Background(), stepInput())
 	if d.Allowed || d.Reason != "pay out needs approval first" {
 		t.Fatalf("unexpected decision %+v", d)
@@ -101,7 +101,7 @@ func TestWebhookDenyWithoutReasonGetsDefault(t *testing.T) {
 		_, _ = io.WriteString(w, `{"allowed": false}`)
 	}))
 	defer srv.Close()
-	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
 	if d := h.EvalStep(context.Background(), stepInput()); d.Allowed || d.Reason == "" {
 		t.Fatalf("unexpected decision %+v", d)
 	}
@@ -134,7 +134,7 @@ func TestWebhookFailClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(fn)
 			defer srv.Close()
-			h, _ := policy.NewWebhookStepHook(srv.URL, "", 100*time.Millisecond)
+			h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: 100 * time.Millisecond})
 			d := h.EvalStep(context.Background(), stepInput())
 			if d.Allowed {
 				t.Fatalf("%s: expected deny, got allow", name)
@@ -150,7 +150,7 @@ func TestWebhookUnreachableDenies(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	url := srv.URL
 	srv.Close()
-	h, _ := policy.NewWebhookStepHook(url, "", 200*time.Millisecond)
+	h, _ := policy.NewWebhookStepHook(url, policy.WebhookOptions{Timeout: 200 * time.Millisecond})
 	if d := h.EvalStep(context.Background(), stepInput()); d.Allowed {
 		t.Fatal("unreachable endpoint must deny")
 	}
@@ -172,7 +172,7 @@ func TestWebhookSignsRequests(t *testing.T) {
 		_, _ = io.WriteString(w, `{"allowed": true}`)
 	}))
 	defer srv.Close()
-	h, _ := policy.NewWebhookStepHook(srv.URL, secret, time.Second)
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Secret: secret, Timeout: time.Second})
 	if d := h.EvalStep(context.Background(), stepInput()); !d.Allowed {
 		t.Fatalf("signed request rejected: %+v", d)
 	}
@@ -186,6 +186,27 @@ func TestWebhookUnsignedWithoutSecret(t *testing.T) {
 		_, _ = io.WriteString(w, `{"allowed": true}`)
 	}))
 	defer srv.Close()
-	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
 	h.EvalStep(context.Background(), stepInput())
+}
+
+func TestWebhookSendsBearerToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer pk_test_123" {
+			_, _ = io.WriteString(w, `{"allowed": false, "reason": "no token"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"allowed": true}`)
+	}))
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Token: "pk_test_123", Timeout: time.Second})
+	if d := h.EvalStep(context.Background(), stepInput()); !d.Allowed {
+		t.Fatalf("token not sent: %+v", d)
+	}
+}
+
+func TestWebhookRejectsTokenWithNewline(t *testing.T) {
+	if _, err := policy.NewWebhookStepHook("http://localhost:1", policy.WebhookOptions{Token: "a\nb"}); err == nil {
+		t.Fatal("expected error for token with newline")
+	}
 }

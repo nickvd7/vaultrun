@@ -20,6 +20,7 @@ The policy is usually a process-model service — for example a verified BPMN/Pe
 |---|---|---|
 | `STEP_POLICY_URL` | — | Endpoint to ask. Empty = every step is allowed (still recorded and audited). |
 | `STEP_POLICY_SECRET` | — | Signs requests (recommended). |
+| `STEP_POLICY_TOKEN` | — | Sent as `Authorization: Bearer <token>`, for endpoints with their own API keys. |
 | `STEP_POLICY_TIMEOUT_MS` | `2000` | Per-request timeout. |
 
 An enterprise overlay may supply its own hook instead (`enterpriseHooks.stepHook`, `policy.StepHook`).
@@ -43,7 +44,7 @@ VaultRun sends `POST <STEP_POLICY_URL>` with `Content-Type: application/json`:
 }
 ```
 
-With a secret, two headers are added:
+With a token, `Authorization: Bearer <token>` is added. With a secret, two headers are added:
 
 - `X-VaultRun-Timestamp`: Unix seconds
 - `X-VaultRun-Signature`: `sha256=` + hex(HMAC-SHA256(secret, timestamp + "." + raw body))

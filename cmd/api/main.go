@@ -390,6 +390,14 @@ func main() {
 
 	// ── Enterprise features (ee/): SSO is wired in via build tag.
 	ent := initEnterprise(cfg, db, al)
+	if ent.stepHook == nil {
+		h, err := stepHookFromConfig(cfg)
+		if err != nil {
+			slog.Error("step policy", "err", err)
+			os.Exit(1)
+		}
+		ent.stepHook = h
+	}
 
 	r := newRouter(cfg, db, docker, ws, rnr, al, policyHook, queue, sec, pool, artStore, costTracker, templatesManager,
 		missionsManager, collabManager, collabHub, replayMgr, ent)

@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Step policy**: agents declare business steps (`POST /api/v1/sessions/:id/steps`, MCP `declare_step` / `list_steps`). An external HTTP policy (`STEP_POLICY_URL`, HMAC-signed with `STEP_POLICY_SECRET`) sees the case history and allows or denies each step; it is fail-closed. Decisions are stored per case (migration 024) and written to the audit chain as `step.allowed` / `step.denied`. Enterprise overlays can supply their own `policy.StepHook`. See [docs/features/step-policy.md](docs/features/step-policy.md).
+
 ---
 
 ## [0.4.8] — 2026-10-17

@@ -1,0 +1,191 @@
+package policy_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/nickvd7/vaultrun/internal/policy"
+)
+
+func stepInput() policy.StepInput {
+	return policy.StepInput{
+		SessionID: uuid.New(),
+		CaseID:    "claim-1",
+		Activity:  "pay out",
+		History:   []string{"register claim", "assess claim"},
+		Args:      map[string]any{"amount": 1200},
+		Actor:     "agent-1",
+	}
+}
+
+func TestAllowAllSteps(t *testing.T) {
+	if d := (policy.AllowAllSteps{}).EvalStep(context.Background(), stepInput()); !d.Allowed {
+		t.Fatalf("AllowAllSteps denied: %+v", d)
+	}
+}
+
+func TestNewWebhookStepHookRejectsBadURL(t *testing.T) {
+	for _, u := range []string{"", "ftp://x", "localhost:9000", "/relative", "http://"} {
+		if _, err := policy.NewWebhookStepHook(u, "", 0); err == nil {
+			t.Errorf("url %q: expected error", u)
+		}
+	}
+}
+
+func TestWebhookAllowsAndPassesInput(t *testing.T) {
+	var got policy.StepInput
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("unexpected request %s %s", r.Method, r.Header.Get("Content-Type"))
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = io.WriteString(w, `{"allowed": true, "details": {"allowedNext": ["close claim"]}}`)
+	}))
+	defer srv.Close()
+
+	h, err := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := stepInput()
+	d := h.EvalStep(context.Background(), in)
+	if !d.Allowed {
+		t.Fatalf("expected allowed, got %+v", d)
+	}
+	if got.Activity != in.Activity || got.CaseID != in.CaseID || len(got.History) != 2 || got.SessionID != in.SessionID {
+		t.Fatalf("input not passed through: %+v", got)
+	}
+	if !strings.Contains(string(d.Details), "close claim") {
+		t.Fatalf("details not passed back: %s", d.Details)
+	}
+}
+
+func TestWebhookSendsEmptyHistoryAsArray(t *testing.T) {
+	var raw map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		_, _ = io.WriteString(w, `{"allowed": true}`)
+	}))
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	in := stepInput()
+	in.History = nil
+	h.EvalStep(context.Background(), in)
+	if _, ok := raw["history"].([]any); !ok {
+		t.Fatalf("history should be a JSON array, got %#v", raw["history"])
+	}
+}
+
+func TestWebhookDenyCarriesReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"allowed": false, "reason": "pay out needs approval first"}`)
+	}))
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	d := h.EvalStep(context.Background(), stepInput())
+	if d.Allowed || d.Reason != "pay out needs approval first" {
+		t.Fatalf("unexpected decision %+v", d)
+	}
+}
+
+func TestWebhookDenyWithoutReasonGetsDefault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"allowed": false}`)
+	}))
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	if d := h.EvalStep(context.Background(), stepInput()); d.Allowed || d.Reason == "" {
+		t.Fatalf("unexpected decision %+v", d)
+	}
+}
+
+// Every failure mode must deny: the step policy is fail-closed.
+func TestWebhookFailClosed(t *testing.T) {
+	cases := map[string]http.HandlerFunc{
+		"server error": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"allowed": true}`)
+		},
+		"not json":        func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `ok`) },
+		"missing allowed": func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{"reason":"x"}`) },
+		"allowed not bool": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"allowed":"true"}`)
+		},
+		"too large": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"allowed": true, "reason": "`+strings.Repeat("x", 70*1024)+`"}`)
+		},
+		"redirect": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://example.invalid/allow", http.StatusFound)
+		},
+		"timeout": func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(300 * time.Millisecond)
+			_, _ = io.WriteString(w, `{"allowed": true}`)
+		},
+	}
+	for name, fn := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(fn)
+			defer srv.Close()
+			h, _ := policy.NewWebhookStepHook(srv.URL, "", 100*time.Millisecond)
+			d := h.EvalStep(context.Background(), stepInput())
+			if d.Allowed {
+				t.Fatalf("%s: expected deny, got allow", name)
+			}
+			if d.Reason == "" {
+				t.Fatalf("%s: deny without reason", name)
+			}
+		})
+	}
+}
+
+func TestWebhookUnreachableDenies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+	h, _ := policy.NewWebhookStepHook(url, "", 200*time.Millisecond)
+	if d := h.EvalStep(context.Background(), stepInput()); d.Allowed {
+		t.Fatal("unreachable endpoint must deny")
+	}
+}
+
+func TestWebhookSignsRequests(t *testing.T) {
+	secret := "s3cret"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		ts := r.Header.Get(policy.StepTimestampHeader)
+		if ts == "" {
+			t.Error("missing timestamp header")
+		}
+		want := policy.SignStepBody([]byte(secret), ts, body)
+		if r.Header.Get(policy.StepSignatureHeader) != want {
+			_, _ = io.WriteString(w, `{"allowed": false, "reason": "bad signature"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"allowed": true}`)
+	}))
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, secret, time.Second)
+	if d := h.EvalStep(context.Background(), stepInput()); !d.Allowed {
+		t.Fatalf("signed request rejected: %+v", d)
+	}
+}
+
+func TestWebhookUnsignedWithoutSecret(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(policy.StepSignatureHeader) != "" {
+			t.Error("signature sent without secret")
+		}
+		_, _ = io.WriteString(w, `{"allowed": true}`)
+	}))
+	defer srv.Close()
+	h, _ := policy.NewWebhookStepHook(srv.URL, "", time.Second)
+	h.EvalStep(context.Background(), stepInput())
+}

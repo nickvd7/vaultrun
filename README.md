@@ -125,7 +125,7 @@ vaultrun/
 └── examples/         Usage examples
 ```
 
-## MCP Server (71 tools)
+## MCP Server (73 tools)
 
 The MCP server exposes every VaultRun capability as a Model Context Protocol tool, including browser automation, memory, verification, task control, and optional Flowd integration (+6 tools).
 Add it to Claude Desktop, Claude Code, or any MCP-compatible platform in seconds.

@@ -69,6 +69,10 @@ const (
 	ActionTemplateDeleted       = "template.deleted"
 	ActionSessionFromTemplate   = "session.created_from_template"
 
+	// Business step actions (step policy decisions)
+	ActionStepAllowed = "step.allowed"
+	ActionStepDenied  = "step.denied"
+
 	// Multi-agent collaboration actions
 	ActionAgentJoined            = "agent.joined"
 	ActionCollaborationEnabled   = "collaboration.enabled"

@@ -113,6 +113,12 @@ type WorkspaceConfig struct {
 type AuthConfig struct {
 	MasterKey     string
 	OPAPolicyFile string // optional path to a Rego policy file; empty = AllowAll
+
+	// Step policy: an HTTP endpoint asked whether a declared business step may
+	// happen (POST /sessions/:id/steps). Empty URL = every step is allowed.
+	StepPolicyURL       string // STEP_POLICY_URL
+	StepPolicySecret    string // STEP_POLICY_SECRET (HMAC-signs requests; optional)
+	StepPolicyTimeoutMs int    // STEP_POLICY_TIMEOUT_MS (default 2000)
 }
 
 // SSOConfig holds configuration for OIDC and SAML SSO providers.
@@ -255,6 +261,16 @@ func Load() (*Config, error) {
 		Auth: AuthConfig{
 			MasterKey:     getEnv("MASTER_API_KEY", ""),
 			OPAPolicyFile: getEnv("OPA_POLICY_FILE", ""),
+
+			StepPolicyURL:    getEnv("STEP_POLICY_URL", ""),
+			StepPolicySecret: getEnv("STEP_POLICY_SECRET", ""),
+			StepPolicyTimeoutMs: func() int {
+				v, err := strconv.Atoi(getEnv("STEP_POLICY_TIMEOUT_MS", "2000"))
+				if err != nil || v <= 0 {
+					return 2000
+				}
+				return v
+			}(),
 		},
 		SSO: func() SSOConfig {
 			oidcIssuer := getEnv("OIDC_ISSUER_URL", "")

@@ -34,6 +34,7 @@ Roadmap: [../roadmap.md](../roadmap.md) · Security verification: [../security-t
 5. **[cost-intelligence.md](cost-intelligence.md)** — metrics, budgets, alerts
 6. **[session-templates.md](session-templates.md)** — template marketplace API
 7. **[verify-checkpoints.md](verify-checkpoints.md)** — post-run assertions for missions / MCP
+   - **[step-policy.md](step-policy.md)** — declare business steps; an external process model allows or denies them
 8. **[agent-memory.md](agent-memory.md)** — sandbox `.vaultrun/memory/` MCP tools
 9. **[workflow-as-asset.md](workflow-as-asset.md)** — local-first positioning for missions / verify / memory / swarm / cost
 10. **[local-inference-gateway.md](local-inference-gateway.md)** — OpenAI-compat action plane for Ollama/LM Studio · also [../local-gateway.md](../local-gateway.md)

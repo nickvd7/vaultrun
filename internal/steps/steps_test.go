@@ -154,6 +154,12 @@ func TestValidation(t *testing.T) {
 		{SessionID: sid, Activity: strings.Repeat("a", steps.MaxActivityLen+1)},
 		{SessionID: sid, Activity: "x", CaseID: strings.Repeat("c", steps.MaxCaseIDLen+1)},
 		{SessionID: sid, Activity: "x", Args: map[string]any{"blob": strings.Repeat("z", steps.MaxArgsBytes)}},
+		// Postgres cannot store U+0000; these must be refused, not fail the insert.
+		{SessionID: sid, Activity: "pay\x00out"},
+		{SessionID: sid, Activity: "x", CaseID: "C\x00"},
+		{SessionID: sid, Activity: "x", Args: map[string]any{"a": "b\x00"}},
+		{SessionID: sid, Activity: "x", Args: map[string]any{"a\x00": 1}},
+		{SessionID: sid, Activity: "x", Args: map[string]any{"n": map[string]any{"deep": []any{"\x00"}}}},
 	}
 	for i, d := range bad {
 		if _, err := svc.Declare(context.Background(), d); !errors.Is(err, steps.ErrInvalid) {
@@ -222,5 +228,12 @@ func TestDeniedAfterTooManySteps(t *testing.T) {
 	}
 	if res.Record.Allowed {
 		t.Fatal("expected deny when case history is full")
+	}
+}
+
+func TestListRejectsNULCaseID(t *testing.T) {
+	svc := steps.NewService(&memRepo{}, nil)
+	if _, err := svc.List(context.Background(), uuid.New(), "C\x00", 10); !errors.Is(err, steps.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid, got %v", err)
 	}
 }

@@ -217,6 +217,24 @@ func TestStepsAccessAndValidation(t *testing.T) {
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("no key: want 401, got %d", w.Code)
 	}
+	// NUL characters: a clean 400, never a 500 that leaves the attempt unaudited.
+	for _, body := range []string{`{"activity":"a\u0000b"}`, `{"activity":"x","case_id":"c\u0000"}`,
+		`{"activity":"x","args":{"k":"v\u0000"}}`} {
+		if code, _ := declare(t, r, ownerKey, sid, body); code != http.StatusBadRequest {
+			t.Fatalf("body %s: want 400, got %d", body, code)
+		}
+	}
+	w = rec(r, "GET", "/api/v1/sessions/"+sid.String()+"/steps?case_id=%00", "", keyHdr(ownerKey))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("list NUL case: want 400, got %d", w.Code)
+	}
+	// A stopped session cannot declare steps.
+	if _, err := testDB.Exec(`UPDATE sessions SET stopped_at = NOW(), status = 'stopped' WHERE id = $1`, sid); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := declare(t, r, ownerKey, sid, `{"activity":"x"}`); code != http.StatusConflict {
+		t.Fatalf("stopped session: want 409, got %d", code)
+	}
 }
 
 // The advisory lock serializes one case: concurrent declarations get distinct

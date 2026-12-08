@@ -63,10 +63,10 @@ The endpoint answers `2xx` with:
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| `POST` | `/api/v1/sessions/:id/steps` | executor | Declare a step. `200` allowed, `403` denied. |
+| `POST` | `/api/v1/sessions/:id/steps` | executor | Declare a step. `200` allowed, `403` denied, `409` session stopped. |
 | `GET` | `/api/v1/sessions/:id/steps?case_id=&limit=` | viewer | List declarations, denials included. |
 
-Request: `{"activity": "pay out", "case_id": "claim-42", "args": {"amount": 1200}}`. `case_id` defaults to the session id. Limits: activity and case_id 200 characters, args 16 KB, 1000 steps per case.
+Request: `{"activity": "pay out", "case_id": "claim-42", "args": {"amount": 1200}}`. `case_id` defaults to the session id. Limits: activity and case_id 200 characters, args 16 KB, 1000 steps per case. NUL characters (U+0000) are refused with `400`, so every accepted attempt can be stored and audited. A policy reason is cut to 500 bytes on a character boundary.
 
 Response:
 

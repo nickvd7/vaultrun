@@ -9,6 +9,7 @@
 package steps
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,6 +96,12 @@ func Normalize(d *Declaration) error {
 	if utf8.RuneCountInString(d.Activity) > MaxActivityLen {
 		return fmt.Errorf("%w: activity too long", ErrInvalid)
 	}
+	if strings.ContainsRune(d.Activity, 0) {
+		return fmt.Errorf("%w: activity contains a NUL character", ErrInvalid)
+	}
+	if strings.ContainsRune(d.CaseID, 0) {
+		return fmt.Errorf("%w: case_id contains a NUL character", ErrInvalid)
+	}
 	if d.CaseID == "" {
 		d.CaseID = d.SessionID.String()
 	}
@@ -108,6 +115,11 @@ func Normalize(d *Declaration) error {
 		}
 		if len(b) > MaxArgsBytes {
 			return fmt.Errorf("%w: args too large", ErrInvalid)
+		}
+		// Postgres jsonb cannot store U+0000; refuse it here instead of failing
+		// the insert (which would leave the attempt out of the audit trail).
+		if bytes.Contains(b, []byte(`\u0000`)) {
+			return fmt.Errorf("%w: args contain a NUL character", ErrInvalid)
 		}
 	}
 	return nil
@@ -155,6 +167,9 @@ func (s *Service) Declare(ctx context.Context, d Declaration) (*Result, error) {
 
 // List returns declarations for a session, optionally one case, oldest first.
 func (s *Service) List(ctx context.Context, sessionID uuid.UUID, caseID string, limit int) ([]Record, error) {
+	if strings.ContainsRune(caseID, 0) {
+		return nil, fmt.Errorf("%w: case_id contains a NUL character", ErrInvalid)
+	}
 	if limit <= 0 || limit > MaxHistory {
 		limit = MaxHistory
 	}

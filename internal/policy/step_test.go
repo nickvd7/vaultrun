@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -208,5 +209,34 @@ func TestWebhookSendsBearerToken(t *testing.T) {
 func TestWebhookRejectsTokenWithNewline(t *testing.T) {
 	if _, err := policy.NewWebhookStepHook("http://localhost:1", policy.WebhookOptions{Token: "a\nb"}); err == nil {
 		t.Fatal("expected error for token with newline")
+	}
+}
+
+// A long reason is cut on a rune boundary (valid UTF-8 for Postgres); NUL
+// characters in reason or details never reach the database.
+func TestWebhookSanitizesReasonAndDetails(t *testing.T) {
+	long := strings.Repeat("a", 499) + "€€€"
+	cases := []struct {
+		name, body, wantReason string
+		wantDetails            bool
+	}{
+		{"utf8 cut", `{"allowed":false,"reason":"` + long + `"}`, strings.Repeat("a", 499), false},
+		{"nul in reason", `{"allowed":false,"reason":"no\u0000pe"}`, "nope", false},
+		{"nul in details", `{"allowed":true,"details":{"x":"a\u0000"}}`, "", false},
+		{"clean details", `{"allowed":true,"details":{"x":"a"}}`, "", true},
+	}
+	for _, tc := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+		d := h.EvalStep(context.Background(), stepInput())
+		srv.Close()
+		if d.Reason != tc.wantReason || !utf8.ValidString(d.Reason) {
+			t.Errorf("%s: reason %q, want %q", tc.name, d.Reason, tc.wantReason)
+		}
+		if (len(d.Details) > 0) != tc.wantDetails {
+			t.Errorf("%s: details %s", tc.name, d.Details)
+		}
 	}
 }

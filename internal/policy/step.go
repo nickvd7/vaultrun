@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -175,18 +176,32 @@ func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecisi
 	if err := json.Unmarshal(raw, &out); err != nil || out.Allowed == nil {
 		return deny("step policy: invalid decision")
 	}
-	reason := out.Reason
-	if len(reason) > 500 {
-		reason = reason[:500]
-	}
-	d := StepDecision{Allowed: *out.Allowed, Reason: reason}
-	if len(out.Details) > 0 && string(out.Details) != "null" {
+	d := StepDecision{Allowed: *out.Allowed, Reason: cleanReason(out.Reason)}
+	// Details are stored as jsonb, which cannot hold U+0000: drop them rather
+	// than fail the insert. The decision itself still stands.
+	if len(out.Details) > 0 && string(out.Details) != "null" && !bytes.Contains(out.Details, []byte(`\u0000`)) {
 		d.Details = out.Details
 	}
 	if !d.Allowed && d.Reason == "" {
 		d.Reason = "denied by step policy"
 	}
 	return d
+}
+
+const maxReasonBytes = 500
+
+// cleanReason drops NUL characters (Postgres text cannot store them) and cuts
+// the reason to maxReasonBytes on a rune boundary, so it stays valid UTF-8.
+func cleanReason(r string) string {
+	r = strings.ReplaceAll(r, "\x00", "")
+	if len(r) <= maxReasonBytes {
+		return r
+	}
+	cut := maxReasonBytes
+	for cut > 0 && !utf8.RuneStart(r[cut]) {
+		cut--
+	}
+	return r[:cut]
 }
 
 func deny(reason string) StepDecision { return StepDecision{Allowed: false, Reason: reason} }

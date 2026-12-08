@@ -47,7 +47,13 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
-	if _, ok := sh.h.checkSessionAccess(c, sessionID, models.OrgRoleExecutor); !ok {
+	session, ok := sh.h.checkSessionAccess(c, sessionID, models.OrgRoleExecutor)
+	if !ok {
+		return
+	}
+	// A stopped session can no longer act, so it cannot declare steps either.
+	if session.StoppedAt != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
 		return
 	}
 
@@ -124,6 +130,10 @@ func (sh *StepsHandler) List(c *gin.Context) {
 		limit = n
 	}
 	recs, err := sh.svc.List(c.Request.Context(), sessionID, c.Query("case_id"), limit)
+	if errors.Is(err, steps.ErrInvalid) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		slog.Error("list steps", "err", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list steps"})

@@ -1,0 +1,35 @@
+# Added by `make prod-up`. The API speaks TLS (certificate from make prod-env).
+# Caddy is the HTTPS address the browser uses, so SSO cookies (Secure) are
+# stored. The dashboard still proxies to the API; Node trusts the API
+# certificate via NODE_EXTRA_CA_CERTS.
+services:
+  frontend:
+    build:
+      args:
+        DASHBOARD_API_UPSTREAM: https://api:8080
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/vaultrun/tls/api.crt
+    volumes:
+      - ../deployments/prod/api.crt:/etc/vaultrun/tls/api.crt:ro
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      PROD_HTTPS_PORT: ${PROD_HTTPS_PORT:-18443}
+    ports:
+      - "127.0.0.1:${PROD_HTTPS_PORT:-18443}:443"
+      - "127.0.0.1:${PROD_HTTP_PORT:-13443}:80"
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    # A plain `up caddy` recreates the API and the frontend because of this.
+    # The core image has no SSO. make prod-caddy passes --no-deps.
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

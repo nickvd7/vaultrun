@@ -105,7 +105,7 @@ is used (jobs are lost on restart).
 
 | Variable | Default | Description |
 |---|---|---|
-| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker daemon address |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker daemon address. Compose points it at the docker guard (`unix:///run/vaultrun-docker/docker.sock`), which holds the real socket ([security.md](security.md#docker-socket-the-docker-guard)) |
 | `DOCKER_CONTAINER_PREFIX` | `vaultrun` | Prefix for container names |
 | `DOCKER_DEFAULT_IMAGE` | `python:3.12-slim` | Default container image when a session doesn't specify one |
 | `DOCKER_IDLE_TIMEOUT_MINS` | `30` | Minutes of inactivity before a session container is stopped (workspace preserved) |
@@ -126,6 +126,54 @@ is used (jobs are lost on restart).
 The embedded profile (sourced from `deployments/seccomp/vaultrun-seccomp.json`)
 is compiled into the binary via `//go:embed` so the binary is fully self-contained
 and does not depend on external files or the daemon's default filter.
+
+### Sandbox runtime (gVisor)
+
+| Variable | Default | Description |
+|---|---|---|
+| `DOCKER_RUNTIME` | | OCI runtime every sandbox (and warm pool container) is created with. Empty = the daemon's default (`runc`), which production starts refuse; set `runc` to accept the shared host kernel explicitly. Set `runsc` to run sandboxes under [gVisor](https://gvisor.dev), whose user-space kernel sits between untrusted code and the host kernel. |
+
+`make gvisor` installs a pinned gVisor release (checksum verified) and registers
+it with Docker without a restart; `make up` then sets `DOCKER_RUNTIME=runsc` in
+`.env` when it is empty. By hand: `runsc install -- --network=host` adds it to
+`/etc/docker/daemon.json`; reload or restart Docker afterwards. Re-running it
+on a runtime that is already registered prints `Overwriting runtime runsc not
+found: adding`; that line comes from `runsc` and the install still succeeds.
+`--network=host` uses the host kernel's network stack inside Docker's
+container network namespace, so the sandbox can see Docker's embedded DNS
+(`127.0.0.11`). gVisor's own netstack never sees that address. Docker then
+forwards the query to the host's resolver, which is usually a private
+address. The egress rules allow UDP and TCP port 53 to `127.0.0.11`, to the
+bridge gateway and to those upstream resolvers, and drop port 53 to every
+other address, including before the rule that accepts the rest of the
+internet. The upstream addresses are read from the host's `resolv.conf`
+through the netpolicy helper; docker-guard allows `cat` of that file and of
+systemd-resolved's file, and nothing else. 0.5.2 allowed the read in the API
+but the guard refused it, so the rule was never installed. `allowed_hosts`
+already worked,
+because those names are written into the container's `/etc/hosts` on the
+host. Re-run `make gvisor` on an install that registered `runsc` without
+`--network=host`. The API checks the runtime at startup and refuses to start
+if the daemon does not know it, rather than silently running sandboxes under
+`runc`. When `runsc` is registered without `--network=host` it logs a warning
+and still starts. Each `session.created` audit entry records the runtime in
+its signed metadata (`"runtime": "runsc"`).
+
+`allowed_hosts` works unchanged under gVisor: the egress rules sit on the
+host, on the session's bridge, and the sandbox's traffic goes through that
+bridge. The Playwright browser image runs under gVisor as well. CI checks
+both under `runc` and `runsc`.
+
+GPU sessions (`DOCKER_GPU_DEVICES`) need gVisor's NVIDIA proxy. Register the
+runtime with it: `runsc install --runtime=runsc -- --network=host --nvproxy`,
+then reload Docker. When `runsc` is registered without `--nvproxy`, the API
+logs a warning at startup and answers `gpu_enabled` sessions with `501` and
+that instruction, instead of failing container creation. (A runtime registered
+as a containerd shim keeps its flags in `runsc.toml`, which Docker does not
+report; it is not checked.)
+
+Syscall-heavy workloads run slower under gVisor, and a few rarely used syscalls
+are not implemented; test your own images before switching.
 
 ### Cosign Image Signature Verification
 
@@ -157,6 +205,14 @@ host-side iptables rules that allow only:
 All other egress is dropped. IPv6 egress from the session network is dropped
 entirely; hostnames are resolved once at session creation.
 
+Without `allowed_hosts`, a session with `network_enabled: true` gets the same
+kind of network with rules that allow the internet but drop private,
+loopback, link-local (cloud metadata) and CGNAT ranges, and drop port 53
+except to the gateway, `127.0.0.11` and the host's resolvers. In both modes
+traffic to the host itself is dropped, except DNS to those same addresses. Set
+`SANDBOX_ALLOW_PRIVATE_NETWORKS=true` to let sessions without `allowed_hosts`
+reach private ranges.
+
 Where the rules are installed depends on how the API runs:
 
 | Deployment | How |
@@ -172,14 +228,15 @@ If the rules cannot be installed, the sandbox is not started.
 - Hostnames are resolved **once**, when the session is created, and only those IP addresses are allowed. Content delivery networks, load balancers and cloud services (GitHub, PyPI, npm, S3, Cloudflare-fronted sites, ...) return different addresses over time and per location, so a long-running session can lose access to a listed host or reach a different address than the one it resolved. For such hosts, list the CIDR ranges the provider publishes instead of the name, or recreate the session when connections start failing.
 - A name that resolves to many addresses (CDNs often answer with a rotating subset) may be only partly covered: the sandbox and the host can resolve different subsets, so a connection can be dropped although the name is listed. Prefer CIDR ranges for these hosts.
 - DNS (UDP/TCP 53) is open to any resolver, so the allowlist limits where traffic can go, not which names the sandbox can look up. Do not treat DNS as a confidential channel.
-- Private, loopback, link-local and metadata addresses in the list are rejected.
+- Entries are hostnames, IP addresses or CIDR blocks (`203.0.113.0/24`; IPv4 only). Private, loopback, link-local (including cloud metadata) and carrier-grade NAT addresses, CIDR blocks that include them, names such as `localhost` or `*.internal`, malformed entries, names that do not resolve, and more than 64 entries are rejected with `400`.
 
 ---
 
 ## Session Resource Limits
 
-Hard caps applied at session creation time. Requests that exceed them are rejected
-with HTTP 422.
+Hard caps applied at session creation time. Requests that exceed them, or ask for
+less than the minimum (`cpu_limit` 0.01, `memory_limit_mb` 6), are rejected with HTTP 400.
+At the per-actor session limit the API answers 429.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -281,11 +338,32 @@ SAML_KEY_FILE=/path/to/saml.key
 | `SSO_SESSION_MAX_AGE_HOURS` | `24` | Session lifetime in hours |
 | `SSO_SESSION_SECURE` | `true` when TLS is active | Set `Secure` flag on the session cookie. Set `false` only in local dev without TLS. |
 
-**Additional SSO routes (require active session):**
+| `SSO_POST_LOGIN_URL` | `/dashboard` | Where the browser lands after signing in |
+
+## SSO — Access policy
+
+See [SSO setup: who may sign in](sso-setup.md#who-may-sign-in-and-with-what-access).
+
+| Variable | Default | Description |
+|---|---|---|
+| `SSO_ALLOWED_DOMAINS` | *(any)* | Comma-separated e-mail domains that may sign in |
+| `SSO_ALLOWED_GROUPS` | *(any)* | Comma-separated IdP groups; the user must be in at least one |
+| `SSO_GROUPS_CLAIM` | `groups` | OIDC claim listing the user's groups |
+| `SSO_ROLE_MAPPING` | | `group=org-slug:role,…` (viewer, executor, admin); synced at every sign-in for the orgs it names |
+| `SSO_ALLOWED_SECRETS` | *(none)* | Secrets SSO users may inject into runs; `*` = all |
+| `SSO_ALLOW_UNVERIFIED_EMAIL` | `false` | Accept `email_verified=false` from an OIDC IdP |
+| `SSO_JWKS_MAX_STALE_HOURS` | `24` | How long a previously fetched OIDC signing-key set may be used when the IdP cannot be reached. `0` refuses sign-in until a fresh set arrives |
+| `SSO_REQUIRE_LICENSE` | `false` | Refuse to start SSO without a current VaultRun Enterprise license. Leave false so evaluation keeps working; set `true` in production |
+| `SSO_LICENSE_GRACE_HOURS` | `0` | How long SSO may keep running after that license expires, when `SSO_REQUIRE_LICENSE` is set |
+| `SSO_ALLOW_PRIVATE_IDP` | `false` | Let the API fetch an identity provider over HTTP or on a private address (an internal Keycloak). `VAULTRUN_INSECURE_DEV` does not turn this on. Link-local and cloud-metadata addresses stay refused |
+
+**Additional SSO routes:**
 | Route | Description |
 |---|---|
-| `GET /auth/me` | Returns the authenticated SSO user's profile |
-| `POST /auth/logout` | Clears the session cookie |
+| `GET /auth/providers` | Which SSO methods are configured (public; the dashboard uses it for its sign-in buttons) |
+| `GET /auth/me` | Returns the authenticated SSO user's profile (session required) |
+| `POST /auth/api-key` | Issues the signed-in user's personal API key, shown once (session + `X-VaultRun-Client` header required) |
+| `POST /auth/logout` | Revokes the session and clears the cookie (`X-VaultRun-Client` header required); `503` when the session could not be revoked server-side |
 
 ---
 
@@ -302,10 +380,14 @@ See [`docs/multi-region.md`](multi-region.md) for full deployment guides.
 |---|---|---|
 | `LOG_LEVEL` | `info` | Log verbosity: `debug` \| `info` \| `warn` \| `error` |
 | `WEBHOOK_SECRET` | | HMAC-SHA256 signing key for async run callback payloads. Sent as `X-VaultRun-Signature: sha256=<hex>`. Empty = no signing (insecure for internet-facing callbacks). |
-| `AUDIT_HMAC_KEY` | | HMAC-SHA256 key that signs and chains the audit log. Empty = unsigned. When set, every entry gets the next sequence number (`seq`) and carries the previous entry's signature, both covered by its own signature, and a signed head row (`audit_chain`) records the newest number, how far retention has pruned and when chaining began. `GET /api/v1/audit` adds `sig_status` to every entry (`sig_valid` is `true` only for `valid`) and, when it is `invalid`, `sig_reason`, `sig_kind` (`altered`: the entry itself was changed; `chain`: it is intact but the entry before it was changed or deleted) and `sig_detail` (a full explanation); `out_of_order` marks an entry dated earlier than the one before it, and `?sort=seq` lists in chain order; `GET /api/v1/audit/integrity` verifies the **whole** log (every signature, every link, holes in the numbering, entries cut off the end, the head) and the API repeats that every five minutes, logging an error while it fails. Reported as `invalid`: an entry that was edited, whose signature or sequence number was removed (also when its timestamp was moved back), whose predecessor was deleted or changed, or an unnumbered entry written after chaining began. Deleted entries leave a hole in `missing_seqs`; removing the newest entries is caught by the head. `unsigned` / `unverifiable` entries predate chaining (signing off, or v0.4.0 and earlier) and are expected. Retention (`AUDIT_LOG_RETENTION_DAYS`) prunes the oldest entries as a prefix and records it in the head, so a pruned log still verifies. This is evidence, not proof: whoever holds the key can rewrite the whole chain, and someone with database access who saved an old copy of the head row can restore it after truncating the end. Ship the log to storage they cannot write (`AUDIT_EXPORT_URL`) when that matters. Changing the key makes every entry and the head fail verification. |
+| `AUDIT_HMAC_KEY` | | HMAC-SHA256 key that signs and chains the audit log. Empty = unsigned. When set, every entry gets the next sequence number (`seq`) and carries the previous entry's signature, both covered by its own signature, and a signed head row (`audit_chain`) records the newest number, how far retention has pruned and when chaining began. `GET /api/v1/audit` adds `sig_status` to every entry (`sig_valid` is `true` only for `valid`) and, when it is `invalid`, `sig_reason`, `sig_kind` (`altered`: the entry itself was changed; `chain`: it is intact but the entry before it was changed or deleted) and `sig_detail` (a full explanation); `out_of_order` marks an entry dated earlier than the one before it, and `?sort=seq` lists in chain order; `GET /api/v1/audit/integrity` verifies the **whole** log (every signature, every link, holes in the numbering, entries cut off the end, the head) and the API repeats that every five minutes, logging an error while it fails. Reported as `invalid`: an entry that was edited, whose signature or sequence number was removed (also when its timestamp was moved back), whose predecessor was deleted or changed, or an unnumbered entry written after chaining began. Deleted entries leave a hole in `missing_seqs`; removing the newest entries is caught by the head. `unsigned` / `unverifiable` entries predate chaining (signing off, or v0.4.0 and earlier) and are expected. Retention (`AUDIT_LOG_RETENTION_DAYS`) prunes the oldest entries as a prefix and records it in the head, so a pruned log still verifies. This is evidence, not proof: whoever holds the key can rewrite the whole chain, and someone with database access who saved an old copy of the head row can restore it after truncating the end. Ship the log to storage they cannot write (`AUDIT_EXPORT_URL`) when that matters. Put the old key in `AUDIT_HMAC_PREVIOUS_KEYS` before changing this one: old entries and the head keep verifying, and the head is re-signed with the current key on startup. Drop a previous key only after you no longer need to verify what it signed. |
 | `SANDBOX_USER` | API uid:gid | User the sandbox processes run as. By default the API's own `uid:gid`, so sandboxes own their `0700` session directory. Any other value (for example `nobody`) switches session directories to world-writable `0777` because that user does not own them. |
 | `STOP_CONTAINERS_ON_SHUTDOWN` | `false` | When `true`, gracefully stop all running session containers on SIGTERM. |
+| `AUDIT_HMAC_PREVIOUS_KEYS` | | Comma-separated HMAC keys that still verify audit entries, checkpoints, cost metrics and the chain head signed before a rotation. Not used to sign. The chain head is re-signed with `AUDIT_HMAC_KEY` on startup when it matches one of these. |
 | `AUDIT_LOG_RETENTION_DAYS` | `90` | Delete audit log entries older than N days on each cleanup sweep. `0` = retain indefinitely. With `AUDIT_HMAC_KEY` set, only an intact prefix of the chain is deleted (old, gapless, correctly signed, linked, not dated before its predecessor); if an old entry or the chain head fails verification, nothing is deleted and the API logs `audit: retention is paused` every sweep until the log verifies again. |
+| `EVIDENCE_SIGNING_KEY` | | Ed25519 key that signs session evidence packs (`GET /api/v1/sessions/:id/evidence`), which anyone with the public key (`GET /api/v1/evidence/public-key`, `vaultrun evidence public-key`) verifies offline with `vaultrun evidence verify`. 64 hex characters (a 32-byte seed; `make up` generates one when empty) or the path to a PKCS#8 PEM private key. The API refuses to start with an unusable value. Empty = evidence export answers `501`. A new key means a new public key; keep old public keys to verify packs signed before. See [features/evidence-packs.md](features/evidence-packs.md). |
+| `EVIDENCE_TSA_URL` | | RFC 3161 time stamping authority. When set, every evidence pack carries a timestamp over its signature, so its time no longer rests on the server alone; exports answer `502` when the TSA fails or does not chain to the trusted roots (fail closed). Example: `http://timestamp.digicert.com`. |
+| `EVIDENCE_TSA_CA_FILE` | | PEM file with the roots the TSA must chain to (as a time-stamping certificate). Empty = system roots. Needed for TSAs with their own root, such as freetsa.org. |
 
 Prometheus metrics are exposed at `GET /metrics` and always require authentication: `Authorization: Bearer <METRICS_TOKEN>`, or, when `METRICS_TOKEN` is not set, the master API key (the API logs which one at startup). Example Prometheus job: `authorization: { credentials: <token> }`. The most important metrics:
 

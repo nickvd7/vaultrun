@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/nickvd7/vaultrun/cmd/api/middleware"
 	"github.com/nickvd7/vaultrun/internal/policy"
 )
 
@@ -23,4 +24,8 @@ type enterpriseHooks struct {
 	// (POST /sessions/:id/steps). An overlay may set it; otherwise main fills
 	// it from STEP_POLICY_URL. Nil allows every step.
 	stepHook policy.StepHook
+	// sessions lets /api/v1 accept an SSO session cookie in place of an API
+	// key, so a user who signed in through the IdP can use the dashboard.
+	// Nil when SSO is not configured.
+	sessions middleware.SessionVerifier
 }

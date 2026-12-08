@@ -30,29 +30,66 @@ type SessionHandler struct {
 func NewSessionHandler(h *Hub) *SessionHandler { return &SessionHandler{h: h} }
 
 type createSessionRequest struct {
-	Name           *string            `json:"name"`
-	Image          string             `json:"image"`
-	NetworkEnabled bool               `json:"network_enabled"`
-	CPULimit       float64            `json:"cpu_limit"`
-	MemoryLimitMB  int                `json:"memory_limit_mb"`
-	TimeoutSeconds int                `json:"timeout_seconds"`
-	Labels         map[string]string  `json:"labels"`
+	Name           *string           `json:"name"`
+	Image          string            `json:"image"`
+	NetworkEnabled bool              `json:"network_enabled"`
+	CPULimit       float64           `json:"cpu_limit"`
+	MemoryLimitMB  int               `json:"memory_limit_mb"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	Labels         map[string]string `json:"labels"`
 	// AllowedHosts is an optional list of hostnames or CIDRs the container
 	// may reach when network_enabled is true. Entries are resolved to
 	// /etc/hosts entries at container creation time for DNS-level control.
-	AllowedHosts   []string           `json:"allowed_hosts"`
+	AllowedHosts []string `json:"allowed_hosts"`
 	// OrgID optionally assigns this session to an org for shared access.
 	// The caller must be an executor or admin of that org.
-	OrgID          *string            `json:"org_id"`
+	OrgID *string `json:"org_id"`
 	// SnapshotID optionally names a snapshot to restore into the new session workspace.
 	SnapshotID *string `json:"snapshot_id"`
 	// GPUEnabled requests GPU device passthrough when the server has GPUs configured.
-	GPUEnabled bool    `json:"gpu_enabled"`
+	GPUEnabled bool `json:"gpu_enabled"`
 	// ReplayEnabled opts the session into checkpoint recording (session replay).
 	ReplayEnabled bool `json:"replay_enabled"`
 }
 
 var sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
+
+const (
+	maxLabels        = 32
+	maxLabelKeyLen   = 63
+	maxLabelValueLen = 256
+)
+
+// sessionAuditMeta adds the session name to audit metadata, so an entry stays
+// readable after the session itself is gone.
+func sessionAuditMeta(s *models.Session, meta models.JSONB) models.JSONB {
+	if s != nil && s.Name != nil && *s.Name != "" {
+		meta["name"] = *s.Name
+	}
+	return meta
+}
+
+func validateLabels(labels map[string]string) error {
+	if len(labels) > maxLabels {
+		return fmt.Errorf("at most %d labels are allowed", maxLabels)
+	}
+	for k, v := range labels {
+		if k == "" || len(k) > maxLabelKeyLen {
+			return fmt.Errorf("label keys must be 1-%d characters", maxLabelKeyLen)
+		}
+		if len(v) > maxLabelValueLen {
+			return fmt.Errorf("label values must be at most %d characters", maxLabelValueLen)
+		}
+	}
+	return nil
+}
+
+// Smaller values are rejected by the kernel (cpu.max needs a quota of at least
+// 1ms per 100ms period) or by Docker, and surface as an opaque daemon error.
+const (
+	minCPULimit      = 0.01
+	minMemoryLimitMB = 6
+)
 
 // POST /api/v1/sessions
 func (sh *SessionHandler) Create(c *gin.Context) {
@@ -84,6 +121,14 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "memory_limit_mb must not be negative"})
 		return
 	}
+	if req.CPULimit > 0 && req.CPULimit < minCPULimit {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("cpu_limit must be at least %g", minCPULimit)})
+		return
+	}
+	if req.MemoryLimitMB > 0 && req.MemoryLimitMB < minMemoryLimitMB {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("memory_limit_mb must be at least %d (Docker minimum)", minMemoryLimitMB)})
+		return
+	}
 	if req.TimeoutSeconds < 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "timeout_seconds must not be negative"})
 		return
@@ -95,6 +140,20 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "allowed_hosts requires network_enabled: true " +
 			"(without a network there is nothing to restrict)"})
 		return
+	}
+
+	if err := dockerpkg.ValidateAllowedHosts(req.AllowedHosts); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Under gVisor without --nvproxy a GPU sandbox cannot start; say why up
+	// front instead of answering "container creation failed".
+	if req.GPUEnabled && sh.h.cfg.Docker.GPUDevices != "" {
+		if err := sh.h.docker.GPUSupported(); err != nil {
+			c.JSON(http.StatusNotImplemented, gin.H{"error": "gpu_enabled is not available in this deployment: " + err.Error()})
+			return
+		}
 	}
 
 	// Apply defaults for omitted (zero) values
@@ -180,7 +239,18 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "workspace init failed"})
 		return
 	}
+	// The hard quota goes on before anything (a restored snapshot) is written:
+	// only files created afterwards count against it. Fail closed.
+	if sh.h.xfsQuota != nil {
+		if err := sh.h.xfsQuota.Apply(c.Request.Context(), sessionID); err != nil {
+			_ = sh.h.ws.Delete(sessionID)
+			slog.Error("workspace quota failed", "session_id", sessionID, "err", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "workspace quota could not be set"})
+			return
+		}
+	}
 
+	var restoredSnapshot bool
 	if req.SnapshotID != nil && *req.SnapshotID != "" {
 		snapUUID, err := uuid.Parse(*req.SnapshotID)
 		if err != nil {
@@ -213,11 +283,15 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "restore snapshot failed"})
 			return
 		}
+		restoredSnapshot = true
 	}
 
 	now := time.Now().UTC()
 
-	// Convert caller-supplied labels (string map) to JSONB.
+	if err := validateLabels(req.Labels); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	labels := models.JSONB{}
 	for k, v := range req.Labels {
 		labels[k] = v
@@ -282,16 +356,17 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		}
 
 		containerID, err = sh.h.docker.CreateSandbox(c.Request.Context(), dockerpkg.SandboxConfig{
-			SessionID:         sessionID,
-			Image:             req.Image,
-			WorkspacePath:     wspath,
-			HostWorkspacePath: hostWorkspacePath,
-			NetworkEnabled:    req.NetworkEnabled,
-			CPULimit:          req.CPULimit,
-			MemoryLimitMB:     req.MemoryLimitMB,
-			ContainerName:     containerName,
-			AllowedHosts:      []string(allowedHosts),
-			GPUDevices:        gpuDevices,
+			SessionID:          sessionID,
+			Image:              req.Image,
+			WorkspacePath:      wspath,
+			HostWorkspacePath:  hostWorkspacePath,
+			NetworkEnabled:     req.NetworkEnabled,
+			CPULimit:           req.CPULimit,
+			MemoryLimitMB:      req.MemoryLimitMB,
+			ContainerName:      containerName,
+			AllowedHosts:       []string(allowedHosts),
+			AllowPrivateEgress: sh.h.cfg.Docker.AllowPrivateNetworks,
+			GPUDevices:         gpuDevices,
 		})
 	}
 	if err != nil {
@@ -306,6 +381,10 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		_ = sh.h.ws.Delete(sessionID)
 		if errors.Is(err, dockerpkg.ErrImageUnavailable) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("image %q not found or not accessible", req.Image)})
+			return
+		}
+		if errors.Is(err, dockerpkg.ErrInvalidAllowedHosts) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		if errors.Is(err, dockerpkg.ErrEgressUnavailable) {
@@ -326,20 +405,36 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update session status failed"})
 		return
 	}
+	if restoredSnapshot {
+		if err := indexWorkspaceFiles(c.Request.Context(), sh.h.db, sh.h.ws, sessionID); err != nil {
+			_ = sh.h.docker.StopSandbox(context.Background(), containerID)
+			_ = sh.h.ws.Delete(sessionID)
+			_ = dbpkg.FailSession(c.Request.Context(), sh.h.db, sessionID)
+			slog.Error("index restored files failed", "session_id", sessionID, "err", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "restored files could not be indexed"})
+			return
+		}
+	}
 	session.ContainerID = &containerID
 	session.Status = models.SessionStatusRunning
 
+	createdMeta := models.JSONB{
+		"image":           req.Image,
+		"network_enabled": req.NetworkEnabled,
+		"cpu_limit":       req.CPULimit,
+		"memory_limit_mb": req.MemoryLimitMB,
+		"timeout_seconds": req.TimeoutSeconds,
+	}
+	// Record the isolation runtime (DOCKER_RUNTIME, e.g. gVisor's runsc) in the
+	// signed entry, so the audit log shows how each sandbox was isolated.
+	if rt := sh.h.docker.Runtime(); rt != "" {
+		createdMeta["runtime"] = rt
+	}
 	sh.h.audit.Log(c.Request.Context(), audit.Event{
 		Actor:     actor,
 		SessionID: &sessionID,
 		Action:    models.ActionSessionCreated,
-		Metadata: models.JSONB{
-			"image":           req.Image,
-			"network_enabled": req.NetworkEnabled,
-			"cpu_limit":       req.CPULimit,
-			"memory_limit_mb": req.MemoryLimitMB,
-			"timeout_seconds": req.TimeoutSeconds,
-		},
+		Metadata:  sessionAuditMeta(session, createdMeta),
 	})
 
 	metrics.ActiveSessions.Inc()
@@ -459,7 +554,7 @@ func (sh *SessionHandler) Delete(c *gin.Context) {
 		Actor:     actor,
 		SessionID: &id,
 		Action:    models.ActionSessionDeleted,
-		Metadata:  models.JSONB{},
+		Metadata:  sessionAuditMeta(session, models.JSONB{"image": session.Image}),
 	})
 
 	metrics.ActiveSessions.Dec()
@@ -486,6 +581,10 @@ func (sh *SessionHandler) UpdateLabels(c *gin.Context) {
 		return
 	}
 
+	if err := validateLabels(body.Labels); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	labels := models.JSONB{}
 	for k, v := range body.Labels {
 		labels[k] = v

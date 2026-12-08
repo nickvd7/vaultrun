@@ -31,8 +31,9 @@ VaultRun is designed to safely execute untrusted AI agent code. The primary thre
 | Read-only root filesystem | `ReadonlyRootfs: true` — container image layers are immutable; prevents processes from modifying shared image state |
 | Writable `/tmp` (tmpfs) | A 64 MB `tmpfs` is mounted at `/tmp`; the only writable location outside `/workspace`. Size-limited to prevent host memory exhaustion |
 | Home directory isolation | `HOME=/tmp` — tools that write to `$HOME` (pip cache, Python bytecode, etc.) land in the ephemeral `/tmp` tmpfs, not the rootfs |
-| No docker.sock exposure | The container never gets access to the Docker socket |
+| No docker.sock exposure | Sandboxes never get the Docker socket, and under Compose neither does the API (see the docker guard below) |
 | Seccomp syscall filter | Embedded vaultrun profile applied at compile time via `//go:embed`; no external file dependency |
+| User-space kernel (optional) | `DOCKER_RUNTIME=runsc` runs every sandbox under gVisor, so a kernel exploit in sandboxed code hits gVisor's Sentry instead of the host kernel. The API refuses to start if the runtime is not registered, and `session.created` audit entries record it. See [configuration.md](configuration.md#sandbox-runtime-gvisor) |
 
 ### Network Egress Filtering
 
@@ -43,7 +44,34 @@ When a session is created with `allowed_hosts` set and `network_enabled: true`:
 3. The chain allows: DNS (UDP/TCP 53), ESTABLISHED/RELATED replies, and IPs resolved from `allowed_hosts` — everything else is **dropped**
 4. On session stop, rules and the Docker network are removed
 
-Sessions without `allowed_hosts` (but with `network_enabled: true`) use the default bridge without iptables filtering. Sessions with `network_enabled: false` have no network at all, and `allowed_hosts` together with `network_enabled: false` is rejected with `400` (before v0.4.5 the list was ignored without a word).
+Sessions without `allowed_hosts` (but with `network_enabled: true`) get the same dedicated network, with rules that allow the internet but **drop private, loopback, link-local and CGNAT ranges**: the network the host sits in, other machines in the VPC and the cloud metadata service (`169.254.169.254`, which hands out the host's cloud credentials). `SANDBOX_ALLOW_PRIVATE_NETWORKS=true` lifts that for deployments that want sandboxes on the internal network; without iptables (no helper, no root) such sessions fall back to the default bridge without filtering and the API logs a warning.
+
+In both modes, traffic from the sandbox to the **host itself** (the bridge gateway or any host address, which passes iptables' INPUT chain rather than FORWARD) is dropped except DNS to the gateway, so services the host runs on `0.0.0.0` are out of reach.
+
+Sessions with `network_enabled: false` have no network at all, and `allowed_hosts` together with `network_enabled: false` is rejected with `400` (before v0.4.5 the list was ignored without a word).
+
+### Workspace files
+
+The sandbox controls its workspace and can replace any file or directory with a symlink at any moment, including between a check and an open. Every file operation the API performs on a workspace (downloads, uploads, the workspace zip, snapshots and their restore, evidence hashing, artifact promotion, the file list) goes through an `os.Root` for that workspace: the kernel resolves each path component inside it and refuses to leave it, through `..`, an absolute symlink or a symlink to a directory outside. Before v0.4.13 a sandbox could win that race and have the API read its own `/proc/self/environ` (master key, database password, signing keys) or write into another session's workspace on snapshot restore.
+
+### Workspace size
+
+`MAX_WORKSPACE_MB` caps each session's workspace. Uploads over the cap are refused; what the sandbox writes itself is measured every 5 seconds, and a sandbox over its cap is **paused** (all its processes frozen, background ones included) with a `session.quota_exceeded` audit entry. Runs are refused with `507` until files are deleted through the API; the next run then resumes the sandbox. The overshoot is bounded by what a sandbox can write in those seconds. With `WORKSPACE_QUOTA=xfs` (workspaces on XFS mounted with `prjquota`) each session directory gets an XFS project quota instead: a hard limit enforced by the kernel, with no overshoot. See [production-hardening.md](production-hardening.md).
+
+### Run timeouts
+
+Docker cannot kill a process started with `docker exec`, so before v0.4.13 a timed-out run only stopped being waited for and kept running. Every sandbox now has a supervisor mounted read-only at `/.vaultrun/vr-exec` (the API's static binary); each command runs under it in a process group of its own, and at the deadline the supervisor kills that group. The run is recorded as `timeout` with exit status 124 and keeps the output it produced.
+
+### Docker socket (the docker guard)
+
+Access to the Docker socket is root on the host: a client can start a privileged container with `/` mounted. Under Compose the API does not have it. The `docker-guard` service (`internal/dockerguard`) is the only container with the socket; it serves the Docker API to the API on a socket of its own and forwards a request only when it is one the API makes, with the settings the API uses:
+
+- **Containers:** created only with the `vaultrun.managed` label, `no-new-privileges`, VaultRun's seccomp profile and the configured runtime; no privileges, added capabilities, host namespaces, devices (except NVIDIA GPUs), published ports, sysctls or cgroup changes. The only bind mount allowed is a session directory directly in the workspace base, checked at create and again at start; the only volume is `vaultrun-tools`. The request is re-encoded from what was checked, so fields the guard does not know never reach the daemon.
+- **Other operations** (inspect, exec, logs, archive, stop, remove, ...) only on VaultRun's own containers; exec IDs only when the guard created them. `iptables` runs only in the netpolicy helper, only on VaultRun's `vr-*` chains and the jumps to them for one sandbox bridge.
+- **Workspaces:** the base directory belongs to root (readable by the API's group), so the API cannot create, rename or remove session directories and cannot swap one for a symlink to a host path before Docker mounts it. The guard creates and removes them. It also runs the XFS quota tool, from its own image and binary, not from the volume the API writes.
+- Everything else (listing containers, builds, image import, volumes with driver options, other networks) gets `403`, and the guard logs it.
+
+The guard has no network, a read-only filesystem and only the `CHOWN`, `DAC_OVERRIDE` and `FOWNER` capabilities. A compromised API can still do what the API may do: run sandboxes, read and write workspaces, and pull images. It can no longer take the host. Outside Compose (the API binary on a host), run `vaultrun-api docker-guard` the same way, or the API logs at startup that it talks to the daemon directly.
 
 ### Image Signature Verification (cosign)
 
@@ -192,6 +220,8 @@ Audit logs have no update or delete endpoints.
 
 With `AUDIT_HMAC_KEY` set, entries are also signed and **chained**: each carries its sequence number and the previous entry's signature under its own HMAC, and a signed head row records the newest entry. Someone who can write to the database can therefore no longer edit an entry, clear its signature, move its timestamp or delete entries without it showing: `GET /api/v1/audit/integrity` (and the dashboard's Audit page, on every page) reports the whole log, and the API checks it every five minutes and logs `audit: LOG INTEGRITY COMPROMISED`. Whoever holds the key can still rewrite the chain, so keep the key out of the database host's reach and ship the log to an external store (`AUDIT_EXPORT_URL`) for stronger guarantees. Details: [configuration.md](configuration.md).
 
+For someone outside your installation, HMAC proves nothing: only the key holder can check it. **Evidence packs** (`EVIDENCE_SIGNING_KEY`) sign a session's full record (configuration and sandbox runtime, every command and its output hash, workspace file hashes, audit entries with their verification result) with Ed25519, and the auditor verifies them offline with the public key: `vaultrun evidence verify pack.json --key vaultrun-evidence.pub`. See [features/evidence-packs.md](features/evidence-packs.md).
+
 ---
 
 ## Remaining Limitations
@@ -199,12 +229,14 @@ With `AUDIT_HMAC_KEY` set, entries are also signed and **chained**: each carries
 | Limitation | Notes |
 |---|---|
 | No secret injection at the container level | Env vars in runs are stored as plaintext JSONB in Postgres. Use a secrets broker sidecar for sensitive values. |
-| Single-node only | No distributed runner pool; horizontal scale requires sharding by session ID |
-| Docker socket on host | The API process requires access to `/var/run/docker.sock` |
-| No gVisor / microVM isolation | Container escape attacks are mitigated by seccomp + CapDrop but not eliminated; consider Firecracker for higher-risk workloads |
+| Single host | One server runs the API and every sandbox. There is no failover: when it goes down, running sandboxes and in-flight runs are lost; sessions, files and the audit log come back from a backup. See [operations.md](operations.md) |
+| Docker socket on host | The docker guard holds it, not the API (above); the guard itself is root-equivalent, so keep the host dedicated to VaultRun |
+| Shared host kernel by default | With the default `runc` runtime, container escape attacks are mitigated by seccomp + CapDrop but not eliminated. Set `DOCKER_RUNTIME=runsc` (gVisor) for untrusted code; there is no microVM (Firecracker) runner yet |
 | OPA policy file only | The policy hook supports OPA/Rego; no UI for rule management |
 
 ## Recommendations for Production
+
+Before production, have VaultRun tested by an independent party; [security-assessment.md](security-assessment.md) is the brief to give them (scope, setup, accounts, focus areas, earlier findings).
 
 The API refuses to start with open defaults unless `VAULTRUN_INSECURE_DEV=true` is set (the quickstart `.env.example` sets it); remove it in production. See [production-hardening.md](production-hardening.md).
 
@@ -215,6 +247,7 @@ The API refuses to start with open defaults unless `VAULTRUN_INSECURE_DEV=true` 
 4. Set `MASTER_API_KEY` to a cryptographically random value and clear it after bootstrapping
 5. Set `DOCKER_IMAGE_ALLOWLIST` to restrict container images to your approved set
 6. Set `COSIGN_PUBLIC_KEY` and sign all approved images — fail closed on unsigned images
+7. Set `DOCKER_RUNTIME=runsc` (gVisor) when sandboxes run code you do not trust, so it does not run directly on the host kernel
 7. Set `WEBHOOK_SECRET` for all async callback endpoints
 8. Place the API behind a firewall; only expose port 8080/443 to trusted callers
 9. Monitor audit logs for anomalous patterns (unusual commands, high file download rates)

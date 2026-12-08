@@ -1,11 +1,11 @@
 package handlers
 
 import (
-	"log/slog"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -15,10 +15,12 @@ import (
 	"github.com/nickvd7/vaultrun/cmd/api/middleware"
 	"github.com/nickvd7/vaultrun/internal/audit"
 	dbpkg "github.com/nickvd7/vaultrun/internal/db"
+	dockerpkg "github.com/nickvd7/vaultrun/internal/docker"
 	"github.com/nickvd7/vaultrun/internal/httputil"
 	"github.com/nickvd7/vaultrun/internal/jobqueue"
 	"github.com/nickvd7/vaultrun/internal/models"
 	"github.com/nickvd7/vaultrun/internal/runner"
+	"github.com/nickvd7/vaultrun/internal/secrets"
 )
 
 type RunHandler struct {
@@ -77,6 +79,29 @@ func (rh *RunHandler) authorizeSecrets(c *gin.Context, requested []string) bool 
 	return false
 }
 
+// secretClientError is what a run caller sees when a lookup fails.
+// A missing name stays "secret not found". A login, network or configuration
+// failure is a different message, and the detail stays in the server log:
+// the response never includes the backend body or the secret value.
+func secretClientError(name string, err error) (int, string) {
+	switch {
+	case secrets.IsInvalidName(err):
+		return http.StatusBadRequest, "invalid secret name"
+	case secrets.IsNotFound(err):
+		return http.StatusBadRequest, "secret not found: " + name
+	default:
+		return http.StatusBadGateway, "secret backend unavailable: " + name
+	}
+}
+
+func (rh *RunHandler) failSecret(c *gin.Context, name string, err error) {
+	if !secrets.IsNotFound(err) && !secrets.IsInvalidName(err) {
+		slog.Error("secret backend", "secret", name, "err", err)
+	}
+	code, msg := secretClientError(name, err)
+	c.JSON(code, gin.H{"error": msg})
+}
+
 type createRunRequest struct {
 	Command        string            `json:"command" binding:"required"`
 	Args           []string          `json:"args"`
@@ -125,6 +150,9 @@ func (rh *RunHandler) Execute(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "session container is not running"})
 		return
 	}
+	if !rh.h.admitRun(c, session) {
+		return
+	}
 
 	var req createRunRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -132,6 +160,9 @@ func (rh *RunHandler) Execute(c *gin.Context) {
 		return
 	}
 	if !validateCommand(c, req.Command) {
+		return
+	}
+	if !validateWorkingDir(c, &req.WorkingDir) {
 		return
 	}
 
@@ -146,7 +177,7 @@ func (rh *RunHandler) Execute(c *gin.Context) {
 		for _, name := range req.Secrets {
 			val, err := rh.h.secrets.GetSecret(c.Request.Context(), name)
 			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "secret not found: " + name})
+				rh.failSecret(c, name, err)
 				return
 			}
 			secretEnv[name] = val
@@ -208,6 +239,9 @@ func (rh *RunHandler) Stream(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "session container is not running"})
 		return
 	}
+	if !rh.h.admitRun(c, session) {
+		return
+	}
 
 	var req createRunRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -215,6 +249,9 @@ func (rh *RunHandler) Stream(c *gin.Context) {
 		return
 	}
 	if !validateCommand(c, req.Command) {
+		return
+	}
+	if !validateWorkingDir(c, &req.WorkingDir) {
 		return
 	}
 
@@ -227,7 +264,7 @@ func (rh *RunHandler) Stream(c *gin.Context) {
 		for _, name := range req.Secrets {
 			val, err := rh.h.secrets.GetSecret(c.Request.Context(), name)
 			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "secret not found: " + name})
+				rh.failSecret(c, name, err)
 				return
 			}
 			secretEnvStream[name] = val
@@ -363,6 +400,9 @@ func (rh *RunHandler) Async(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "session container is not running"})
 		return
 	}
+	if !rh.h.admitRun(c, session) {
+		return
+	}
 
 	var req struct {
 		createRunRequest
@@ -373,6 +413,9 @@ func (rh *RunHandler) Async(c *gin.Context) {
 		return
 	}
 	if !validateCommand(c, req.Command) {
+		return
+	}
+	if !validateWorkingDir(c, &req.WorkingDir) {
 		return
 	}
 
@@ -393,7 +436,7 @@ func (rh *RunHandler) Async(c *gin.Context) {
 		for _, name := range req.Secrets {
 			val, err := rh.h.secrets.GetSecret(c.Request.Context(), name)
 			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "secret not found: " + name})
+				rh.failSecret(c, name, err)
 				return
 			}
 			secretEnvAsync[name] = val
@@ -438,8 +481,8 @@ func (rh *RunHandler) Async(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusAccepted, gin.H{
-		"run_id": run.ID,
-		"status": run.Status,
+		"run_id":  run.ID,
+		"status":  run.Status,
 		"message": "run enqueued",
 	})
 }
@@ -461,4 +504,17 @@ func writeSSEEvent(w io.Writer, flusher http.Flusher, event map[string]any) {
 	b, _ := json.Marshal(event)
 	fmt.Fprintf(w, "data: %s\n\n", b)
 	flusher.Flush()
+}
+
+func validateWorkingDir(c *gin.Context, wd *string) bool {
+	if *wd == "" {
+		return true
+	}
+	clean, err := dockerpkg.NormalizeWorkingDir(*wd)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	*wd = clean
+	return true
 }

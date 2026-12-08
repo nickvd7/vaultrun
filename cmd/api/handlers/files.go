@@ -3,20 +3,24 @@ package handlers
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 
 	"github.com/nickvd7/vaultrun/cmd/api/middleware"
 	"github.com/nickvd7/vaultrun/internal/audit"
@@ -31,6 +35,36 @@ type FileHandler struct {
 }
 
 func NewFileHandler(h *Hub) *FileHandler { return &FileHandler{h: h} }
+
+// indexWorkspaceFiles rebuilds the files table from what is actually in the
+// workspace. Snapshot and checkpoint restore write the disk only; without
+// this, GET /files stays empty while the files are there.
+func indexWorkspaceFiles(ctx context.Context, db *sqlx.DB, ws *workspace.Manager, sessionID uuid.UUID) error {
+	entries, err := ws.ListEntries(sessionID)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	files := make([]*models.File, 0, len(entries))
+	for _, e := range entries {
+		ct := "application/octet-stream"
+		if e.Symlink {
+			ct = "inode/symlink"
+		} else if t := mime.TypeByExtension(filepath.Ext(e.Path)); t != "" {
+			ct = t
+		}
+		files = append(files, &models.File{
+			ID:          uuid.New(),
+			SessionID:   sessionID,
+			Path:        e.Path,
+			SizeBytes:   e.Size,
+			ContentType: ct,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		})
+	}
+	return dbpkg.ReplaceSessionFiles(ctx, db, sessionID, files)
+}
 
 // POST /api/v1/sessions/:id/files
 func (fh *FileHandler) Upload(c *gin.Context) {
@@ -107,7 +141,7 @@ func (fh *FileHandler) Upload(c *gin.Context) {
 	// Reconstruct the full stream: sniffed bytes prepended to the remainder.
 	written, err := fh.h.ws.WriteFile(sessionID, userPath, io.MultiReader(bytes.NewReader(sniff[:n]), f), maxBytes)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": uploadErrorMessage(sessionID, err)})
 		return
 	}
 
@@ -162,6 +196,11 @@ func (fh *FileHandler) List(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list files"})
 		return
 	}
+	for _, f := range files {
+		if fh.h.ws.IsSymlink(sessionID, f.Path) {
+			f.Symlink = true
+		}
+	}
 	total, _ := dbpkg.CountFiles(c.Request.Context(), fh.h.db, sessionID)
 	c.JSON(http.StatusOK, gin.H{"files": files, "total": total})
 }
@@ -196,6 +235,10 @@ func (fh *FileHandler) Download(c *gin.Context) {
 
 	f, err := fh.h.ws.OpenFile(sessionID, userPath)
 	if err != nil {
+		if errors.Is(err, workspace.ErrIsDirectory) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "path is a directory, not a file"})
+			return
+		}
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 		return
 	}
@@ -248,9 +291,7 @@ func (fh *FileHandler) Delete(c *gin.Context) {
 	}
 
 	// Remove from filesystem (best-effort — may not exist if metadata got out of sync)
-	if resolved, err := fh.h.ws.SafePath(sessionID, userPath); err == nil {
-		_ = os.Remove(resolved)
-	}
+	_ = fh.h.ws.Remove(sessionID, userPath)
 
 	if err := dbpkg.DeleteFile(c.Request.Context(), fh.h.db, sessionID, userPath); err == sql.ErrNoRows {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
@@ -285,13 +326,15 @@ func (fh *FileHandler) WorkspaceZip(c *gin.Context) {
 		return
 	}
 
-	root := fh.h.ws.SessionPath(sessionID)
-
-	// Verify the workspace directory exists before touching response headers.
-	if _, err := os.Stat(root); os.IsNotExist(err) {
+	// Every read goes through the workspace's os.Root: the sandbox controls
+	// its workspace and could otherwise swap a directory for a symlink between
+	// a check and the open, and have the API zip up its own files.
+	root, err := fh.h.ws.Root(sessionID)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "workspace not found"})
 		return
 	}
+	defer root.Close()
 
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition",
@@ -301,41 +344,27 @@ func (fh *FileHandler) WorkspaceZip(c *gin.Context) {
 	zw := zip.NewWriter(c.Writer)
 	defer zw.Close()
 
-	rootWithSep := root + string(os.PathSeparator)
-	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
 			return nil // skip inaccessible entries
 		}
-		if info.IsDir() {
-			return nil
-		}
-
-		// Resolve symlinks and reject escapes.
-		real, err := filepath.EvalSymlinks(path)
+		// Symlinks are followed only within the workspace (os.Root refuses
+		// the rest); devices, FIFOs and directories are not archived.
+		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return nil
 		}
-		if real != root && !strings.HasPrefix(real, rootWithSep) {
-			slog.Warn("workspace zip: skipping symlink escape",
-				"session_id", sessionID, "path", path, "target", real)
+		defer f.Close()
+		if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
 			return nil
 		}
 
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return nil
-		}
-
-		fw, err := zw.Create(rel)
+		// Backslashes are legal in Linux file names but extractors on Windows
+		// treat them as separators, which would turn "a\..\x" into a traversal.
+		fw, err := zw.Create(strings.ReplaceAll(rel, `\`, "_"))
 		if err != nil {
 			return err
 		}
-
-		f, err := os.Open(real)
-		if err != nil {
-			return nil // skip unreadable files
-		}
-		defer f.Close()
 
 		_, err = io.Copy(fw, f)
 		return err
@@ -391,6 +420,22 @@ func detectContentType(path string) string {
 	return "application/octet-stream"
 }
 
+// uploadErrorMessage turns a workspace write error into a message that is safe
+// to return: errors that wrap OS failures carry host paths, so those are logged
+// and replaced by a generic text.
+func uploadErrorMessage(sessionID uuid.UUID, err error) string {
+	msg := err.Error()
+	switch {
+	case errors.Is(err, workspace.ErrPathTraversal),
+		strings.HasPrefix(msg, "file exceeds maximum size"),
+		strings.HasPrefix(msg, "symlink escape"),
+		strings.HasPrefix(msg, "write target is a symlink"):
+		return msg
+	}
+	slog.Warn("upload: workspace write failed", "session_id", sessionID, "err", err)
+	return "cannot write a file at this path (a parent is a file, or the path is a directory)"
+}
+
 // cleanUserPath normalizes a path from the request ("./a//b" becomes "/a/b") so
 // policy rules see the form the filesystem will use, but refuses ".." instead
 // of silently resolving it.
@@ -398,5 +443,9 @@ func cleanUserPath(raw string) (string, error) {
 	if _, err := workspace.CheckPath(raw); err != nil {
 		return "", errors.New("path must not contain '..'")
 	}
-	return filepath.Clean("/" + raw), nil
+	cleaned := filepath.Clean("/" + raw)
+	if cleaned == "/" {
+		return "", errors.New("path must name a file or directory below the workspace root")
+	}
+	return cleaned, nil
 }

@@ -2,9 +2,11 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
@@ -41,9 +43,14 @@ type SandboxConfig struct {
 	// of the listed hosts are reachable. AllowedHosts entries are also injected
 	// into /etc/hosts via ExtraHosts for in-container DNS resolution.
 	//
-	// When empty (and NetworkEnabled), the container uses the default bridge
-	// without iptables filtering (operator is responsible for egress policy).
+	// When empty (and NetworkEnabled), the container gets the same dedicated
+	// network with rules that allow the internet but drop private, loopback
+	// and link-local ranges (the host's network, cloud metadata) and the host
+	// itself, unless AllowPrivateEgress is set or iptables is unavailable.
 	AllowedHosts []string
+	// AllowPrivateEgress lets a sandbox with network but no allowed_hosts
+	// reach private ranges too (SANDBOX_ALLOW_PRIVATE_NETWORKS).
+	AllowPrivateEgress bool
 	// GPUDevices enables NVIDIA GPU access inside the container.
 	// Values: "all" (all GPUs), "0" (first GPU), "0,1" (first two GPUs), "" (disabled).
 	// Requires nvidia-container-toolkit on the host.
@@ -60,6 +67,7 @@ const labelNetID = "vaultrun.netid" // Docker container label that records the s
 //  3. Per-session Docker bridge network creation + iptables egress rules
 //     (only when NetworkEnabled && len(AllowedHosts) > 0)
 //  4. Container create + start with seccomp, CapDrop ALL, no-new-privileges
+//     and the configured OCI runtime (DOCKER_RUNTIME, e.g. gVisor's runsc)
 func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, error) {
 	// ── Step 1: image signature verification ────────────────────────────────
 	//
@@ -93,8 +101,10 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 	//
 	// Three modes:
 	//  a. NetworkEnabled=false  → NetworkMode "none"  (no network at all)
-	//  b. NetworkEnabled=true, AllowedHosts empty → NetworkMode "bridge"
-	//     (default bridge, no extra iptables rules)
+	//  b. NetworkEnabled=true, AllowedHosts empty → dedicated bridge network
+	//     with rules dropping private ranges and the host (internet only);
+	//     the default bridge without rules when AllowPrivateEgress is set or
+	//     iptables is unavailable
 	//  c. NetworkEnabled=true, AllowedHosts set   → dedicated bridge network
 	//     with iptables egress rules applied after container start
 	//
@@ -104,8 +114,9 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 	var networkingCfg *network.NetworkingConfig
 	var sessionDNSServer string    // Docker bridge gateway; DNS is restricted to this IP
 
+	openInternet := cfg.NetworkEnabled && len(cfg.AllowedHosts) == 0 && !cfg.AllowPrivateEgress && EgressPolicyAvailable()
 	if cfg.NetworkEnabled {
-		if len(cfg.AllowedHosts) > 0 {
+		if len(cfg.AllowedHosts) > 0 || openInternet {
 			// Refuse up front rather than start a sandbox whose allowlist
 			// cannot be enforced.
 			if !EgressPolicyAvailable() {
@@ -148,11 +159,10 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 			}
 			sessionDNSServer = netInfo.IPAM.Config[0].Gateway
 		} else {
-			// No AllowedHosts: default bridge without iptables filtering.
-			// Containers have unrestricted egress — operator is responsible for
-			// host-level firewall rules to prevent access to internal services.
-			slog.Warn("sandbox: network_enabled=true with no allowed_hosts — container has unrestricted egress",
-				"session_id", cfg.SessionID)
+			// Default bridge without iptables filtering: the operator allowed
+			// private networks, or iptables is unavailable here.
+			slog.Warn("sandbox: network_enabled=true without egress filtering — the container can reach the host's network",
+				"session_id", cfg.SessionID, "allow_private", cfg.AllowPrivateEgress)
 			networkMode = container.NetworkMode("bridge")
 		}
 	}
@@ -190,6 +200,12 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 	}
 	if sessionNetID != "" {
 		containerLabels[labelNetID] = sessionNetID
+	}
+
+	// The run supervisor enforces command timeouts inside the sandbox.
+	supMount, supervised := c.supervisorMount(ctx, cfg.Image)
+	if supervised {
+		containerLabels[labelSupervisor] = "1"
 	}
 
 	hostCfg := &container.HostConfig{
@@ -240,6 +256,12 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 		CapDrop:        []string{"ALL"},
 		CapAdd:         []string{},
 		ExtraHosts:     extraHosts,
+		// Runtime selects the OCI runtime (DOCKER_RUNTIME). With "runsc" the
+		// sandbox gets gVisor's user-space kernel instead of the host kernel.
+		Runtime: c.runtime,
+	}
+	if supervised {
+		hostCfg.Mounts = append(hostCfg.Mounts, supMount)
 	}
 
 	// GPU device requests — only applied when GPUDevices is set and the host
@@ -288,17 +310,20 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 	// are in place. If policy application fails, we do NOT start the container —
 	// returning an error prevents a sandbox declared with AllowedHosts from
 	// running with unrestricted network access.
-	if sessionNetID != "" && len(cfg.AllowedHosts) > 0 {
-		allowedIPs, err := resolveToIPs(cfg.AllowedHosts)
-		if err != nil {
-			_ = c.inner.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true})
-			_ = c.inner.NetworkRemove(ctx, sessionNetID)
-			metrics.ContainerCreationsTotal.WithLabelValues("failed").Inc()
-			return "", fmt.Errorf("allowed hosts validation: %w", err)
+	if sessionNetID != "" {
+		var allowedIPs []string
+		if !openInternet {
+			allowedIPs, err = resolveToIPs(cfg.AllowedHosts)
+			if err != nil {
+				_ = c.inner.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true})
+				_ = c.inner.NetworkRemove(ctx, sessionNetID)
+				metrics.ContainerCreationsTotal.WithLabelValues("failed").Inc()
+				return "", fmt.Errorf("allowed hosts validation: %w", err)
+			}
 		}
 		chain := chainName(resp.ID)
 		iface := bridgeIface(sessionNetID)
-		if err := applyEgressPolicy(chain, iface, sessionDNSServer, allowedIPs); err != nil {
+		if err := applyEgressPolicy(chain, iface, sessionDNSServer, allowedIPs, openInternet); err != nil {
 			// Policy failed — tear down the container and network rather than
 			// starting a sandbox with no egress controls.
 			removeEgressPolicy(chain, iface)
@@ -311,7 +336,7 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 
 	if err := c.inner.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
 		// Clean up the created (but not started) container and any network.
-		if sessionNetID != "" && len(cfg.AllowedHosts) > 0 {
+		if sessionNetID != "" {
 			chain := chainName(resp.ID)
 			iface := bridgeIface(sessionNetID)
 			removeEgressPolicy(chain, iface)
@@ -401,6 +426,9 @@ func resolveExtraHosts(hosts []string) []string {
 	}
 	var extra []string
 	for _, h := range hosts {
+		if strings.Contains(h, "/") {
+			continue
+		}
 		if ip := net.ParseIP(h); ip != nil {
 			if isPrivateIP(ip) {
 				slog.Warn("sandbox: allowed host is a private IP, skipping extra-hosts entry",
@@ -442,9 +470,20 @@ func resolveToIPs(hosts []string) ([]string, error) {
 	var ips []string
 	seen := make(map[string]bool)
 	for _, h := range hosts {
+		if strings.Contains(h, "/") {
+			_, n, err := net.ParseCIDR(h)
+			if err != nil || overlapsBlocked(n) {
+				return nil, fmt.Errorf("%w: %q is not a valid public CIDR block", ErrInvalidAllowedHosts, h)
+			}
+			if !seen[n.String()] {
+				ips = append(ips, n.String())
+				seen[n.String()] = true
+			}
+			continue
+		}
 		if ip := net.ParseIP(h); ip != nil {
 			if isPrivateIP(ip) {
-				return nil, fmt.Errorf("allowed host %q is a private/internal address (%s) — DNS rebinding protection", h, ip.String())
+				return nil, fmt.Errorf("%w: %q is a private/internal address (%s) — DNS rebinding protection", ErrInvalidAllowedHosts, h, ip.String())
 			}
 			if !seen[ip.String()] {
 				ips = append(ips, ip.String())
@@ -454,13 +493,17 @@ func resolveToIPs(hosts []string) ([]string, error) {
 		}
 		addrs, err := net.LookupHost(h)
 		if err != nil {
+			var dnsErr *net.DNSError
+			if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+				return nil, fmt.Errorf("%w: %q does not resolve to any address", ErrInvalidAllowedHosts, h)
+			}
 			slog.Warn("sandbox: resolveToIPs: failed to resolve host, skipping iptables rule",
 				"host", h, "err", err)
 			continue
 		}
 		for _, addr := range addrs {
 			if ip := net.ParseIP(addr); ip != nil && isPrivateIP(ip) {
-				return nil, fmt.Errorf("allowed host %q resolves to private/internal address (%s) — DNS rebinding protection", h, addr)
+				return nil, fmt.Errorf("%w: %q resolves to private/internal address (%s) — DNS rebinding protection", ErrInvalidAllowedHosts, h, addr)
 			}
 			if !seen[addr] {
 				ips = append(ips, addr)

@@ -9,15 +9,15 @@ import (
 )
 
 type Config struct {
-	Server      ServerConfig
-	Database    DatabaseConfig
-	Redis       RedisConfig
-	Docker      DockerConfig
-	Workspace   WorkspaceConfig
-	Auth        AuthConfig
+	Server        ServerConfig
+	Database      DatabaseConfig
+	Redis         RedisConfig
+	Docker        DockerConfig
+	Workspace     WorkspaceConfig
+	Auth          AuthConfig
 	Observability ObservabilityConfig
-	SSO         SSOConfig
-	MultiRegion MultiRegionConfig
+	SSO           SSOConfig
+	MultiRegion   MultiRegionConfig
 	Production    ProductionConfig
 }
 
@@ -89,15 +89,27 @@ type DockerConfig struct {
 	// GPUDevices enables NVIDIA GPU access in sessions that request it.
 	// "all" = all GPUs; "0,1" = specific GPU indices; "" = disabled.
 	GPUDevices string
+	// Runtime is the OCI runtime sandboxes run under (DOCKER_RUNTIME): "runsc"
+	// for gVisor, "runc" to accept the shared host kernel explicitly, empty
+	// for the daemon default.
+	Runtime string
+	// AllowPrivateNetworks lets sandboxes with network_enabled and no
+	// allowed_hosts reach private, loopback and link-local addresses (the
+	// host's own network, cloud metadata). Off by default.
+	AllowPrivateNetworks bool // SANDBOX_ALLOW_PRIVATE_NETWORKS
 }
 
 type WorkspaceConfig struct {
-	BaseDir              string
-	DockerHostBaseDir    string // DOCKER_HOST_WORKSPACE_BASE_DIR: path on Docker host for bind mounts (defaults to BaseDir)
-	MaxFileMB            int64
-	MaxOutputMB          int64
-	MaxWorkspaceMB       int64 // MAX_WORKSPACE_MB: total workspace size cap per session (0 = unlimited)
-	MaxArtifactStorageMB int64 // MAX_ARTIFACT_STORAGE_MB: total artifact storage cap per actor (0 = unlimited)
+	BaseDir           string
+	DockerHostBaseDir string // DOCKER_HOST_WORKSPACE_BASE_DIR: path on Docker host for bind mounts (defaults to BaseDir)
+	MaxFileMB         int64
+	MaxOutputMB       int64
+	MaxWorkspaceMB    int64 // MAX_WORKSPACE_MB: total workspace size cap per session (0 = unlimited)
+	// Quota enforces MaxWorkspaceMB in the filesystem: "xfs" gives every
+	// session directory an XFS project quota (hard limit). Empty: a watcher
+	// pauses sandboxes over the cap (bounded overshoot).
+	Quota                string // WORKSPACE_QUOTA
+	MaxArtifactStorageMB int64  // MAX_ARTIFACT_STORAGE_MB: total artifact storage cap per actor (0 = unlimited)
 	// S3 artifact storage — when ArtifactS3Bucket is set, artifacts are stored
 	// in S3 instead of the local filesystem. Supports AWS S3 and S3-compatible
 	// stores (MinIO, etc.) via the endpoint override.
@@ -134,18 +146,44 @@ type SSOConfig struct {
 	OIDCScopes       []string
 
 	// SAML 2.0 Service Provider
-	SAMLEnabled          bool
-	SAMLRootURL          string // SAML_ROOT_URL — public base URL of this server
-	SAMLEntityID         string // SAML_ENTITY_ID (default: SAML_ROOT_URL/auth/saml/metadata)
-	SAMLIDPMetadataURL   string // SAML_IDP_METADATA_URL — URL of the IdP metadata XML
-	SAMLIDPMetadataFile  string // SAML_IDP_METADATA_FILE — local file path (preferred; avoids live-URL MITM)
-	SAMLCertFile         string // SAML_CERT_FILE — PEM certificate for this SP
-	SAMLKeyFile          string // SAML_KEY_FILE  — PEM private key for this SP
+	SAMLEnabled         bool
+	SAMLRootURL         string // SAML_ROOT_URL — public base URL of this server
+	SAMLEntityID        string // SAML_ENTITY_ID (default: SAML_ROOT_URL/auth/saml/metadata)
+	SAMLIDPMetadataURL  string // SAML_IDP_METADATA_URL — URL of the IdP metadata XML
+	SAMLIDPMetadataFile string // SAML_IDP_METADATA_FILE — local file path (preferred; avoids live-URL MITM)
+	SAMLCertFile        string // SAML_CERT_FILE — PEM certificate for this SP
+	SAMLKeyFile         string // SAML_KEY_FILE  — PEM private key for this SP
 
 	// Session cookie
-	SessionSecret  string // SSO_SESSION_SECRET — ≥32 bytes; used to sign session JWTs
-	SessionMaxAge  int    // SSO_SESSION_MAX_AGE_HOURS (default: 24)
-	SessionSecure  bool   // SSO_SESSION_SECURE (default: true when TLS is active)
+	SessionSecret string // SSO_SESSION_SECRET — ≥32 bytes; used to sign session JWTs
+	SessionMaxAge int    // SSO_SESSION_MAX_AGE_HOURS (default: 24)
+	SessionSecure bool   // SSO_SESSION_SECURE (default: true when TLS is active)
+
+	// After sign-in
+	PostLoginURL string // SSO_POST_LOGIN_URL — where the browser lands after sign-in (default: /dashboard)
+
+	// Who may sign in, and with what access
+	AllowedDomains       []string // SSO_ALLOWED_DOMAINS — e-mail domains that may sign in (empty: any)
+	AllowedGroups        []string // SSO_ALLOWED_GROUPS — IdP groups that may sign in (empty: any)
+	GroupsClaim          string   // SSO_GROUPS_CLAIM — OIDC claim holding the groups (default: groups)
+	RoleMapping          string   // SSO_ROLE_MAPPING — "group=org-slug:role,…", synced on every sign-in
+	AllowedSecrets       []string // SSO_ALLOWED_SECRETS — secrets SSO users may inject ("*" = all; empty: none)
+	AllowUnverifiedEmail bool     // SSO_ALLOW_UNVERIFIED_EMAIL — accept email_verified=false (default: refuse)
+
+	// How long a previously fetched OIDC signing-key set may be used when the
+	// IdP cannot be reached. Zero refuses sign-in until a fresh set is fetched.
+	JWKSMaxStale time.Duration // SSO_JWKS_MAX_STALE_HOURS (default: 24)
+
+	// SSO_REQUIRE_LICENSE refuses to start SSO without a current Enterprise
+	// license. The default is false so evaluation still works.
+	RequireLicense bool          // SSO_REQUIRE_LICENSE (default: false)
+	LicenseGrace   time.Duration // SSO_LICENSE_GRACE_HOURS (default: 0) — how long SSO may run after that license expires
+
+	// SSO_ALLOW_PRIVATE_IDP lets the API fetch an identity provider on HTTP
+	// or a private address (an internal Keycloak). Default false. It is not
+	// implied by VAULTRUN_INSECURE_DEV. Link-local and metadata addresses
+	// stay refused.
+	AllowPrivateIDP bool // SSO_ALLOW_PRIVATE_IDP (default: false)
 }
 
 // MultiRegionConfig holds settings for multi-region deployments.
@@ -156,11 +194,15 @@ type MultiRegionConfig struct {
 
 // ObservabilityConfig groups logging and metrics knobs.
 type ObservabilityConfig struct {
-	LogLevel                 string // LOG_LEVEL: debug|info|warn|error (default: info)
-	StopContainersOnShutdown bool   // STOP_CONTAINERS_ON_SHUTDOWN: gracefully stop all running containers on SIGTERM
-	WebhookSecret            string // WEBHOOK_SECRET: HMAC-SHA256 key for signing async-run callback payloads
-	AuditLogRetentionDays    int    // AUDIT_LOG_RETENTION_DAYS: delete audit logs older than N days (0 = keep forever)
-	AuditHMACKey             string // AUDIT_HMAC_KEY: HMAC-SHA256 key for audit log integrity signatures; empty = disabled
+	LogLevel                 string   // LOG_LEVEL: debug|info|warn|error (default: info)
+	StopContainersOnShutdown bool     // STOP_CONTAINERS_ON_SHUTDOWN: gracefully stop all running containers on SIGTERM
+	WebhookSecret            string   // WEBHOOK_SECRET: HMAC-SHA256 key for signing async-run callback payloads
+	AuditLogRetentionDays    int      // AUDIT_LOG_RETENTION_DAYS: delete audit logs older than N days (0 = keep forever)
+	AuditHMACKey             string   // AUDIT_HMAC_KEY: HMAC-SHA256 key for audit log integrity signatures; empty = disabled
+	AuditHMACPreviousKeys    []string // AUDIT_HMAC_PREVIOUS_KEYS: comma-separated keys that still verify old signatures; not used to sign
+	EvidenceSigningKey       string   // EVIDENCE_SIGNING_KEY: Ed25519 key for session evidence packs (64 hex seed or PEM file path); empty = export disabled
+	EvidenceTSAURL           string   // EVIDENCE_TSA_URL: RFC 3161 time stamping authority every pack is stamped by; empty = no timestamps
+	EvidenceTSACAFile        string   // EVIDENCE_TSA_CA_FILE: PEM roots the TSA must chain to; empty = system roots
 }
 
 // Limits caps applied to session creation requests.
@@ -234,23 +276,26 @@ func Load() (*Config, error) {
 			DB:       redisDB,
 		},
 		Docker: DockerConfig{
-			Host:            getEnv("DOCKER_HOST", "unix:///var/run/docker.sock"),
-			NetworkName:     getEnv("DOCKER_NETWORK", "none"),
-			DefaultImage:    getEnv("DOCKER_DEFAULT_IMAGE", "python:3.12-slim"),
-			ContainerPrefix: getEnv("DOCKER_CONTAINER_PREFIX", "vaultrun"),
-			IdleTimeoutMins: idleTimeout,
-			ImageAllowlist:  imageAllowlist,
-			WarmPoolSize:    func() int { n, _ := strconv.Atoi(getEnv("WARM_POOL_SIZE", "0")); return n }(),
-			WarmPoolImage:   getEnv("WARM_POOL_IMAGE", ""),
-			GPUDevices:      getEnv("DOCKER_GPU_DEVICES", ""),
+			Host:                 getEnv("DOCKER_HOST", "unix:///var/run/docker.sock"),
+			NetworkName:          getEnv("DOCKER_NETWORK", "none"),
+			DefaultImage:         getEnv("DOCKER_DEFAULT_IMAGE", "python:3.12-slim"),
+			ContainerPrefix:      getEnv("DOCKER_CONTAINER_PREFIX", "vaultrun"),
+			IdleTimeoutMins:      idleTimeout,
+			ImageAllowlist:       imageAllowlist,
+			WarmPoolSize:         func() int { n, _ := strconv.Atoi(getEnv("WARM_POOL_SIZE", "0")); return n }(),
+			WarmPoolImage:        getEnv("WARM_POOL_IMAGE", ""),
+			GPUDevices:           getEnv("DOCKER_GPU_DEVICES", ""),
+			AllowPrivateNetworks: envBool("SANDBOX_ALLOW_PRIVATE_NETWORKS"),
+			Runtime:              strings.TrimSpace(getEnv("DOCKER_RUNTIME", "")),
 		},
 		Workspace: WorkspaceConfig{
-			BaseDir:              getEnv("WORKSPACE_BASE_DIR", "/data/workspaces"),
-			DockerHostBaseDir:    getEnv("DOCKER_HOST_WORKSPACE_BASE_DIR", ""),
-			MaxFileMB:            maxFileMB,
-			MaxOutputMB:          maxOutputMB,
-			MaxWorkspaceMB:       func() int64 { n, _ := strconv.ParseInt(getEnv("MAX_WORKSPACE_MB", "0"), 10, 64); return n }(),
-			MaxArtifactStorageMB: func() int64 { n, _ := strconv.ParseInt(getEnv("MAX_ARTIFACT_STORAGE_MB", "0"), 10, 64); return n }(),
+			BaseDir:                   getEnv("WORKSPACE_BASE_DIR", "/data/workspaces"),
+			DockerHostBaseDir:         getEnv("DOCKER_HOST_WORKSPACE_BASE_DIR", ""),
+			MaxFileMB:                 maxFileMB,
+			MaxOutputMB:               maxOutputMB,
+			MaxWorkspaceMB:            func() int64 { n, _ := strconv.ParseInt(getEnv("MAX_WORKSPACE_MB", "0"), 10, 64); return n }(),
+			Quota:                     getEnv("WORKSPACE_QUOTA", ""),
+			MaxArtifactStorageMB:      func() int64 { n, _ := strconv.ParseInt(getEnv("MAX_ARTIFACT_STORAGE_MB", "0"), 10, 64); return n }(),
 			ArtifactS3Bucket:          getEnv("ARTIFACT_S3_BUCKET", ""),
 			ArtifactS3Region:          getEnv("ARTIFACT_S3_REGION", "us-east-1"),
 			ArtifactS3Prefix:          getEnv("ARTIFACT_S3_PREFIX", ""),
@@ -285,6 +330,8 @@ func Load() (*Config, error) {
 			tlsActive := tlsCert != "" || acmeDomain != ""
 			sessionSecure, _ := strconv.ParseBool(getEnv("SSO_SESSION_SECURE", fmt.Sprintf("%v", tlsActive)))
 			maxAge, _ := strconv.Atoi(getEnv("SSO_SESSION_MAX_AGE_HOURS", "24"))
+			jwksStaleHours := envNonNegInt("SSO_JWKS_MAX_STALE_HOURS", 24)
+			graceHours := envNonNegInt("SSO_LICENSE_GRACE_HOURS", 0)
 			scopes := splitAndTrim(getEnv("OIDC_SCOPES", "openid,email,profile"))
 			samlMetaConfigured := (samlMeta != "" || samlMetaFile != "") && samlCert != "" && samlKey != ""
 			return SSOConfig{
@@ -301,9 +348,20 @@ func Load() (*Config, error) {
 				SAMLIDPMetadataFile:  samlMetaFile,
 				SAMLCertFile:         samlCert,
 				SAMLKeyFile:          samlKey,
-				SessionSecret:      getEnv("SSO_SESSION_SECRET", ""),
-				SessionMaxAge:      maxAge,
-				SessionSecure:      sessionSecure,
+				SessionSecret:        getEnv("SSO_SESSION_SECRET", ""),
+				SessionMaxAge:        maxAge,
+				SessionSecure:        sessionSecure,
+				PostLoginURL:         getEnv("SSO_POST_LOGIN_URL", "/dashboard"),
+				AllowedDomains:       splitAndTrim(getEnv("SSO_ALLOWED_DOMAINS", "")),
+				AllowedGroups:        splitAndTrim(getEnv("SSO_ALLOWED_GROUPS", "")),
+				GroupsClaim:          getEnv("SSO_GROUPS_CLAIM", "groups"),
+				RoleMapping:          getEnv("SSO_ROLE_MAPPING", ""),
+				AllowedSecrets:       splitAndTrim(getEnv("SSO_ALLOWED_SECRETS", "")),
+				AllowUnverifiedEmail: envBool("SSO_ALLOW_UNVERIFIED_EMAIL"),
+				JWKSMaxStale:         time.Duration(jwksStaleHours) * time.Hour,
+				RequireLicense:       envBool("SSO_REQUIRE_LICENSE"),
+				LicenseGrace:         time.Duration(graceHours) * time.Hour,
+				AllowPrivateIDP:      envBool("SSO_ALLOW_PRIVATE_IDP"),
 			}
 		}(),
 		Production: ProductionConfig{
@@ -322,6 +380,10 @@ func Load() (*Config, error) {
 			WebhookSecret:            getEnv("WEBHOOK_SECRET", ""),
 			AuditLogRetentionDays:    func() int { n, _ := strconv.Atoi(getEnv("AUDIT_LOG_RETENTION_DAYS", "90")); return n }(),
 			AuditHMACKey:             getEnv("AUDIT_HMAC_KEY", ""),
+			AuditHMACPreviousKeys:    splitAndTrim(getEnv("AUDIT_HMAC_PREVIOUS_KEYS", "")),
+			EvidenceSigningKey:       getEnv("EVIDENCE_SIGNING_KEY", ""),
+			EvidenceTSAURL:           getEnv("EVIDENCE_TSA_URL", ""),
+			EvidenceTSACAFile:        getEnv("EVIDENCE_TSA_CA_FILE", ""),
 		},
 	}
 
@@ -352,6 +414,20 @@ func envBool(key string) bool {
 	return v
 }
 
+// envNonNegInt reads key as a non-negative integer. A missing or invalid
+// value returns def.
+func envNonNegInt(key string, def int) int {
+	raw := getEnv(key, "")
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return def
+	}
+	return n
+}
+
 // ProductionProblems lists settings that are acceptable for a local quickstart
 // but unsafe for a deployment reachable by untrusted clients. Each entry names
 // the variable to set and the explicit opt-out, if there is one.
@@ -376,6 +452,11 @@ func (c *Config) ProductionProblems() []string {
 	}
 	if c.Redis.Addr != "" && c.Redis.Password == "" {
 		p = append(p, "Redis has no password: set REDIS_PASSWORD")
+	}
+	// Sandboxes run code nobody reviewed; with the default runtime a kernel
+	// exploit in it reaches the host. gVisor puts a user-space kernel between.
+	if c.Docker.Runtime == "" {
+		p = append(p, "sandboxes share the host kernel: install gVisor (make gvisor) and set DOCKER_RUNTIME=runsc, or DOCKER_RUNTIME=runc to accept the shared kernel explicitly")
 	}
 	return p
 }

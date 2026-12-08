@@ -273,6 +273,20 @@ def test_download_file_success(client: Client) -> None:
     assert result == file_bytes
 
 
+@rsps.activate
+def test_export_evidence(client: Client) -> None:
+    pack = b'{"pack":"e30=","signature":{"alg":"ed25519"}}'
+    rsps.add(
+        rsps.GET,
+        f"{BASE_URL}/api/v1/sessions/{SESSION_ID}/evidence",
+        body=pack,
+        status=200,
+        content_type="application/json",
+    )
+
+    assert client.export_evidence(SESSION_ID) == pack
+
+
 # ---------------------------------------------------------------------------
 # test_delete_session
 # ---------------------------------------------------------------------------
@@ -580,6 +594,23 @@ def test_download_workspace(client: Client) -> None:
     assert len(rsps.calls) == 1
 
 
+def test_download_workspace_timeout_is_none(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """urllib3 rejects timeout <= 0. None means no timeout."""
+    seen: dict[str, object] = {}
+
+    class Resp:
+        content = b"PK"
+        status_code = 200
+
+    def fake_get(url: str, timeout: object = None, **kwargs: object) -> Resp:
+        seen["timeout"] = timeout
+        return Resp()
+
+    monkeypatch.setattr(client._session, "get", fake_get)
+    assert client.download_workspace(SESSION_ID) == b"PK"
+    assert seen["timeout"] is None
+
+
 # ---------------------------------------------------------------------------
 # test_verify_webhook_signature_valid
 # ---------------------------------------------------------------------------
@@ -852,3 +883,20 @@ def test_create_key_sends_allowed_secrets(client: Client) -> None:
     )
     client.create_key("restricted", allowed_secrets=[])
     assert _json.loads(rsps.calls[0].request.body)["allowed_secrets"] == []
+
+
+@rsps.activate
+def test_whoami_returns_secret_names_only(client: Client) -> None:
+    rsps.add(
+        rsps.GET,
+        f"{BASE_URL}/api/v1/whoami",
+        json={
+            "actor": "ci",
+            "master": False,
+            "secrets": {"unrestricted": False, "allowed": ["DB_PASSWORD"]},
+        },
+        status=200,
+    )
+    info = client.whoami()
+    assert info["secrets"]["allowed"] == ["DB_PASSWORD"]
+    assert "value" not in info["secrets"]

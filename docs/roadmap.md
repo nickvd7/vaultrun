@@ -1,6 +1,6 @@
 # VaultRun Roadmap
 
-Status as of **v0.4.8** (2026-10-17).
+Status as of **v0.5.5** (2026-11-24).
 
 ## Shipped
 
@@ -80,6 +80,16 @@ Security follow-up: [security-testing-report.md](security-testing-report.md). Ov
 
 Get Enterprise: evaluate (free for dev/test), production license, or sales — requests to **mail@030.dev**.
 
+### Release v0.5.0 (2026-11-18)
+
+- [x] The API no longer has the Docker socket; `docker-guard` is the only container that does
+- [x] gVisor by default in production (`make gvisor`, or `DOCKER_RUNTIME=runc` to keep the host kernel)
+- [x] Run timeouts kill the command; XFS project quotas; a hard cap on workspace size
+- [x] Race-free workspace file I/O, and filtered sandbox egress (no host, metadata or private ranges)
+- [x] Signed evidence packs, RFC 3161 timestamps and bulk export
+- [x] `make backup` / `make restore`, `make harden` and `make purge`
+- [x] Dashboard sign-in with SSO for VaultRun Enterprise
+
 ## Future / deferred
 
 These remain intentional non-goals until there is clear demand and infrastructure capacity:
@@ -104,4 +114,5 @@ These remain intentional non-goals until there is clear demand and infrastructur
 - [x] Local Inference Action Gateway — OpenAI-compat sidecar for Ollama/LM Studio/vLLM (`cmd/local`, `internal/localgateway`); see [local-gateway.md](local-gateway.md)
 - [x] Verify controls suite — frozen pos/neg evaluator self-check (`GET|POST /api/v1/verify/controls`, MCP `verify_controls`); see [features/verify-controls.md](features/verify-controls.md)
 - [x] Verify evidence export — sealed digests + optional HMAC (`POST /api/v1/verify/evidence`, MCP `verify_evidence`); control-suite v2 anti-shortcut; see [features/verify-evidence.md](features/verify-evidence.md)
+- [x] Session evidence packs — Ed25519-signed record of a session (config, runtime, runs, file hashes, audit), verified offline with `vaultrun evidence verify`; see [features/evidence-packs.md](features/evidence-packs.md)
 - [ ] Optional public “starting from” commercial packaging — **blocked on pricing**; scaffold lives in the private Enterprise overlay

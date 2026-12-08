@@ -9,7 +9,7 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// PGRepo is the Postgres Repo (table session_steps, migration 024).
+// PGRepo is the Postgres Repo (table session_steps, migration 025).
 type PGRepo struct {
 	db *sqlx.DB
 }

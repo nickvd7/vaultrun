@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Play, Zap, Upload, FileText, ScrollText, Trash2, Square, Tag, Plus, X, Check, History, RotateCcw, GitFork } from "lucide-react";
+import { ArrowLeft, Play, Zap, FileCheck, Upload, FileText, ScrollText, Trash2, Square, Tag, Plus, X, Check, History, RotateCcw, GitFork } from "lucide-react";
 import Link from "next/link";
-import { api, getStoredApiKey, ApiError } from "@/lib/api";
+import { api, authHeaders, ApiError } from "@/lib/api";
 import { splitCommandLine, formatArgs, defaultCommandFor, formatCommand } from "@/lib/shellwords";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Notice } from "@/components/ui/Notice";
@@ -12,6 +12,9 @@ import { useToast } from "@/components/ui/Toast";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Time } from "@/components/ui/Time";
 import { formatBytes, formatDuration, formatDate } from "@/lib/utils";
+import { MetadataInline, SigCell, actorLabel } from "@/components/audit/shared";
+import { useApiKey } from "@/components/ApiKeyGate";
+import { useServerInfo, isolationLabel } from "@/lib/serverInfo";
 import type { Session, Run, File, Checkpoint, AuditLog } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
@@ -30,6 +33,8 @@ export default function SessionDetailPage() {
   const [loadState, setLoadState] = useState<"loading" | "ready" | "notfound" | "error">("loading");
   const [loadError, setLoadError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const serverInfo = useServerInfo();
   const [deleting, setDeleting] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
   const [files, setFiles] = useState<File[]>([]);
@@ -43,6 +48,7 @@ export default function SessionDetailPage() {
   const [argsError, setArgsError] = useState("");
   const [runError, setRunError] = useState("");
   const [cmdTouched, setCmdTouched] = useState(false);
+  const [argsTouched, setArgsTouched] = useState(false);
   const [runTimeout, setRunTimeout] = useState("30");
   const [executing, setExecuting] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -63,6 +69,11 @@ export default function SessionDetailPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadSession = useCallback(() => {
+    // A non-UUID never exists. Asking the API returns 400, which the browser logs.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      setLoadState("notfound");
+      return;
+    }
     setLoadState("loading");
     api.sessions
       .get(id)
@@ -91,12 +102,22 @@ export default function SessionDetailPage() {
     api.checkpoints.list(id).then(setCheckpoints).catch(console.error);
   }, [id]);
 
+  const loadFiles = useCallback(() => {
+    api.files.list(id).then(setFiles).catch(console.error);
+  }, [id]);
+
   useEffect(() => {
     loadSession();
+  }, [id, loadSession]);
+
+  // Child resources are only useful once the session itself loaded. A missing
+  // or forbidden id would otherwise produce a run of 404s.
+  useEffect(() => {
+    if (loadState !== "ready" || session?.id !== id) return;
     loadRuns();
     loadCheckpoints();
-    api.files.list(id).then(setFiles).catch(console.error);
-  }, [id, loadSession, loadRuns, loadCheckpoints]);
+    loadFiles();
+  }, [id, loadState, session?.id, loadRuns, loadCheckpoints, loadFiles]);
 
   // Preselect a command that exists in the session's image (python is not in alpine).
   useEffect(() => {
@@ -143,6 +164,7 @@ export default function SessionDetailPage() {
       setRuns((prev) => [result, ...prev]);
       setSelectedRun(result);
       setTab("runs");
+      loadFiles();
     } catch (e: unknown) {
       setRunError(e instanceof Error ? e.message : "Run failed");
     } finally {
@@ -166,7 +188,7 @@ export default function SessionDetailPage() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-API-Key": getStoredApiKey(),
+          ...authHeaders(),
           "Accept": "text/event-stream",
         },
         body: JSON.stringify(body),
@@ -201,6 +223,7 @@ export default function SessionDetailPage() {
               setStreamOutput((p) => [...p, { kind: "err", text: ev.data! }]);
             } else if (ev.type === "done") {
               loadRuns(); // refresh run list to pick up the new record
+              loadFiles();
             }
           } catch { /* ignore malformed events */ }
         }
@@ -232,6 +255,7 @@ export default function SessionDetailPage() {
       setRuns((prev) => [result, ...prev]);
       setSelectedRun(result);
       setTab("runs");
+      loadFiles();
     } catch (e: unknown) {
       setRunError(e instanceof Error ? e.message : "Async run failed");
     } finally {
@@ -258,6 +282,34 @@ export default function SessionDetailPage() {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     }
     if (fileRef.current) fileRef.current.value = "";
+  };
+
+  // Downloads the signed evidence pack, which anyone can check offline with
+  // `vaultrun evidence verify` and the server's public key.
+  const handleExportEvidence = async () => {
+    setExporting(true);
+    try {
+      const resp = await api.sessions.evidence(id);
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({ error: resp.statusText }));
+        throw new Error(body.error || `HTTP ${resp.status}`);
+      }
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `vaultrun-evidence-${id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(
+        resp.headers.get("X-Evidence-Timestamp")
+          ? "Evidence pack downloaded (signed and timestamped)"
+          : "Evidence pack downloaded (signed)"
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to export evidence");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleDelete = async () => {
@@ -378,21 +430,34 @@ export default function SessionDetailPage() {
             <p className="text-xs text-slate-200 mt-0.5 font-mono">{session.id}</p>
           </div>
         </div>
-        <button
-          onClick={() => setConfirmDelete(true)}
-          className="flex items-center gap-1.5 px-3 py-2 text-xs text-red-300 border border-red-900/50 rounded hover:bg-red-900/20"
-        >
-          <Trash2 className="w-3.5 h-3.5" /> Delete
-        </button>
+        <div className="flex items-center gap-2">
+          {serverInfo?.evidence.enabled && (
+            <button
+              onClick={handleExportEvidence}
+              disabled={exporting}
+              title="Download the signed evidence pack; verify it offline with `vaultrun evidence verify`"
+              className="flex items-center gap-1.5 px-3 py-2 text-xs text-slate-200 border border-slate-700 rounded hover:bg-slate-800 disabled:opacity-60"
+            >
+              <FileCheck className="w-3.5 h-3.5" aria-hidden="true" /> {exporting ? "Exporting…" : "Export evidence"}
+            </button>
+          )}
+          <button
+            onClick={() => setConfirmDelete(true)}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs text-red-300 border border-red-900/50 rounded hover:bg-red-900/20"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Delete
+          </button>
+        </div>
       </div>
 
       {/* Session info */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className={`grid grid-cols-2 gap-3 ${serverInfo ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
         {[
           { label: "Image", value: session.image },
           { label: "CPU", value: `${session.cpu_limit} core(s)` },
           { label: "Memory", value: `${session.memory_limit_mb} MB` },
           { label: "Network", value: session.network_enabled ? "Enabled" : "Disabled" },
+          ...(serverInfo ? [{ label: "Isolation", value: isolationLabel(serverInfo) }] : []),
         ].map(({ label, value }) => (
           <div key={label} className="bg-[#0f0f1a] border border-slate-800 rounded-md px-4 py-3">
             <div className="text-xs text-slate-200 mb-1">{label}</div>
@@ -516,11 +581,14 @@ export default function SessionDetailPage() {
         </h2>
         <div className="flex gap-2">
           <input
-            className="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 w-44 focus:outline-none focus:border-indigo-500"
+            className="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 w-40 sm:w-56 lg:w-72 focus:outline-none focus:border-indigo-500"
             value={cmd}
             onChange={(e) => {
               setCmd(e.target.value);
               setCmdTouched(true);
+              // The suggested arguments belong to the suggested command; drop them
+              // as soon as the user types their own command or whole command line.
+              if (!argsTouched) setArgs("");
             }}
             aria-label="Command"
             placeholder="command"
@@ -531,6 +599,7 @@ export default function SessionDetailPage() {
             onChange={(e) => {
               setArgs(e.target.value);
               setCmdTouched(true);
+              setArgsTouched(true);
               setArgsError("");
             }}
             aria-label="Arguments"
@@ -652,6 +721,7 @@ export default function SessionDetailPage() {
             sessionId={id}
             checkpoints={checkpoints}
             onReload={loadCheckpoints}
+            onRestored={loadFiles}
           />
         )}
         {tab === "audit" && <AuditTab sessionId={id} />}
@@ -672,7 +742,7 @@ function RunsTab({
 }) {
   return (
     <div className="space-y-4">
-      <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg overflow-hidden">
+      <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg overflow-x-auto">
         {runs.length === 0 ? (
           <div className="p-6 text-center text-slate-300 text-sm">No runs yet.</div>
         ) : (
@@ -707,7 +777,7 @@ function RunsTab({
                   <td className="px-4 py-2.5 font-mono text-xs text-indigo-300">
                     {r.id.slice(0, 8)}
                   </td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-slate-200">
+                  <td className="px-4 py-2.5 font-mono text-xs text-slate-200 max-w-md break-all">
                     {formatCommand(r.command, r.args)}
                   </td>
                   <td className="px-4 py-2.5">
@@ -732,7 +802,7 @@ function RunsTab({
       {selectedRun && (
         <div className="bg-[#060609] border border-slate-800 rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs text-slate-200 font-mono">
+            <span className="text-xs text-slate-200 font-mono break-all">
               {formatCommand(selectedRun.command, selectedRun.args)}
             </span>
             <StatusBadge status={selectedRun.status} />
@@ -812,17 +882,28 @@ function FilesTab({
             <tbody className="divide-y divide-slate-800/50">
               {files.map((f) => (
                 <tr key={f.id} className="hover:bg-slate-800/20">
-                  <td className="px-4 py-2.5 font-mono text-xs text-slate-200">{f.path}</td>
-                  <td className="px-4 py-2.5 text-xs text-slate-200">{formatBytes(f.size_bytes)}</td>
-                  <td className="px-4 py-2.5 text-xs text-slate-200 font-mono">{f.content_type}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-slate-200">
+                    {f.path}
+                    {f.symlink && (
+                      <span className="ml-2 inline-block whitespace-nowrap align-middle rounded border border-amber-800/60 bg-amber-950/40 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-amber-200">
+                        symlink
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-200">{f.symlink ? "—" : formatBytes(f.size_bytes)}</td>
+                  <td className="px-4 py-2.5 text-xs text-slate-200 font-mono">{f.symlink ? "symlink" : f.content_type}</td>
                   <td className="px-4 py-2.5 text-xs text-slate-200">{formatDate(f.updated_at)}</td>
                   <td className="px-4 py-2.5 text-right">
-                    <button
-                      onClick={() => handleDownload(f.path)}
-                      className="text-xs text-indigo-300 hover:text-indigo-200"
-                    >
-                      Download
-                    </button>
+                    {f.symlink ? (
+                      <span className="text-xs text-slate-400">Not a file</span>
+                    ) : (
+                      <button
+                        onClick={() => handleDownload(f.path)}
+                        className="text-xs text-indigo-300 hover:text-indigo-200"
+                      >
+                        Download
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -839,10 +920,12 @@ function CheckpointsTab({
   sessionId,
   checkpoints,
   onReload,
+  onRestored,
 }: {
   sessionId: string;
   checkpoints: Checkpoint[];
   onReload: () => void;
+  onRestored: () => void;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -850,18 +933,21 @@ function CheckpointsTab({
   const [restoring, setRestoring] = useState(false);
   const [forking, setForking] = useState(false);
   const [forkName, setForkName] = useState("");
+  const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const handleRestore = async (checkpointId: string) => {
-    if (!confirm("Restore session to this checkpoint? This will overwrite the current workspace.")) return;
     setRestoring(true);
     try {
       await api.checkpoints.restore(sessionId, checkpointId, false);
       toast.success("Checkpoint restored");
       onReload();
+      onRestored();
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Restore failed");
     } finally {
       setRestoring(false);
+      setConfirmRestore(null);
     }
   };
 
@@ -880,7 +966,7 @@ function CheckpointsTab({
   };
 
   const handleDelete = async (checkpointId: string) => {
-    if (!confirm("Delete this checkpoint?")) return;
+    setConfirmDeleteId(null);
     try {
       await api.checkpoints.delete(sessionId, checkpointId);
       onReload();
@@ -891,12 +977,29 @@ function CheckpointsTab({
 
   return (
     <div className="space-y-4">
+      <ConfirmDialog
+        open={confirmRestore !== null}
+        title="Restore this checkpoint?"
+        message="This overwrites the current workspace with the state of the checkpoint."
+        confirmLabel="Restore"
+        busyLabel="Restoring…"
+        busy={restoring}
+        onConfirm={() => confirmRestore && handleRestore(confirmRestore)}
+        onCancel={() => !restoring && setConfirmRestore(null)}
+      />
+      <ConfirmDialog
+        open={confirmDeleteId !== null}
+        title="Delete this checkpoint?"
+        message="The checkpoint is removed and cannot be restored afterwards."
+        onConfirm={() => confirmDeleteId && handleDelete(confirmDeleteId)}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
       {checkpoints.length === 0 && (
         <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-8 text-center">
           <History className="w-12 h-12 mx-auto mb-3 text-slate-300" />
           <p className="text-slate-300 text-sm mb-2">No checkpoints yet</p>
           <p className="text-slate-200 text-xs">
-            Checkpoints are automatically created after each command execution when replay is enabled.
+            Checkpoints are created after each command when this session was started with &quot;Enable session replay checkpoints&quot; ticked on New Session. Restore and fork show up here once a checkpoint exists.
           </p>
         </div>
       )}
@@ -941,7 +1044,7 @@ function CheckpointsTab({
                   <td className="px-4 py-2.5 text-right">
                     <div className="flex items-center justify-end gap-2">
                       <button
-                        onClick={(e) => { e.stopPropagation(); handleRestore(cp.id); }}
+                        onClick={(e) => { e.stopPropagation(); setConfirmRestore(cp.id); }}
                         disabled={restoring}
                         className="flex items-center gap-1 px-2 py-1 text-xs text-emerald-300 border border-emerald-900/50 rounded hover:bg-emerald-900/20 disabled:opacity-60"
                         title="Restore to this checkpoint"
@@ -957,7 +1060,7 @@ function CheckpointsTab({
                         <GitFork className="w-3 h-3" /> Fork
                       </button>
                       <button
-                        onClick={(e) => { e.stopPropagation(); handleDelete(cp.id); }}
+                        onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(cp.id); }}
                         className="flex items-center gap-1 px-2 py-1 text-xs text-red-300 border border-red-900/50 rounded hover:bg-red-900/20"
                         title="Delete checkpoint"
                         aria-label="Delete checkpoint"
@@ -1022,6 +1125,7 @@ function CheckpointsTab({
 
 // ── Audit Tab ─────────────────────────────────────────────────────────────────
 function AuditTab({ sessionId }: { sessionId: string }) {
+  const { isMaster } = useApiKey();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -1050,6 +1154,9 @@ function AuditTab({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="space-y-2">
+      {isMaster === false && (
+        <p className="text-xs text-slate-300">Entries recorded under other keys are not listed here.</p>
+      )}
       <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg overflow-hidden">
         {logs.length === 0 ? (
           <div className="p-6 text-center text-slate-300 text-sm">No audit events for this session.</div>
@@ -1057,22 +1164,30 @@ function AuditTab({ sessionId }: { sessionId: string }) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-xs text-slate-200 uppercase tracking-wide">
+                <th scope="col" className="px-4 py-3 text-left font-medium">#</th>
                 <th scope="col" className="px-4 py-3 text-left font-medium">Time</th>
                 <th scope="col" className="px-4 py-3 text-left font-medium">Actor</th>
                 <th scope="col" className="px-4 py-3 text-left font-medium">Action</th>
-                <th scope="col" className="px-4 py-3 text-left font-medium">Metadata</th>
+                <th scope="col" className="px-4 py-3 text-left font-medium">Details</th>
+                <th scope="col" className="px-4 py-3 text-left font-medium">Signature</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/50">
               {logs.map((l) => (
-                <tr key={l.id} className="hover:bg-slate-800/20">
+                <tr key={l.id} className="align-top hover:bg-slate-800/20">
+                  <td className="px-4 py-2.5 text-xs text-slate-200 font-mono whitespace-nowrap">
+                    {l.seq ?? <span className="text-slate-300" title="Written before chaining began">—</span>}
+                  </td>
                   <td className="px-4 py-2.5 text-xs text-slate-200 font-mono whitespace-nowrap">{formatDate(l.timestamp)}</td>
-                  <td className="px-4 py-2.5 text-xs text-slate-200 font-mono" title={l.actor}>
-                    {l.actor.length > 16 ? l.actor.slice(0, 16) + "…" : l.actor}
+                  <td className="px-4 py-2.5 text-xs text-slate-200 font-mono" title={l.actor_name ? `${l.actor_name} (${l.actor})` : l.actor}>
+                    {actorLabel(l)}
                   </td>
                   <td className="px-4 py-2.5 font-mono text-xs text-indigo-200">{l.action}</td>
-                  <td className="px-4 py-2.5 text-xs text-slate-200 font-mono truncate max-w-xs" title={JSON.stringify(l.metadata)}>
-                    {JSON.stringify(l.metadata)}
+                  <td className="px-4 py-2.5 text-xs">
+                    <MetadataInline meta={l.metadata} />
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <SigCell log={l} />
                   </td>
                 </tr>
               ))}

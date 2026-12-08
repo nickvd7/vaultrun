@@ -7,9 +7,194 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-### Added
+### Fixed
+- **`make prod-up` warns that it builds the community API.** With OIDC or SAML configured it stops, so an enterprise image already in the project is not replaced. `make prod-up PROD_UP_COMMUNITY=1` builds anyway. `make help` says the same.
+- **Reloading Caddy does not replace the API.** `make prod-caddy` restarts only Caddy (`--no-build --no-deps`). `docker compose up caddy` also recreates the API and the frontend, and the core image then exits when `OIDC_*` or `SAML_*` is set. `make prod-env` no longer leaves `api.key` mode `644` when it cannot grant uid 65532 access; it stops and says to install `acl` or use Docker. `make help` no longer says `down-all` removes every sandbox.
+- **The production profile starts.** `deployments/prod` is mode `755`, so the API user can read the certificate. `api.key` is not world-readable: uid 65532 gets read access through an ACL or by owning the file. Caddy's site is `127.0.0.1` and `localhost` with `default_sni`, so a client that sends no SNI still gets a certificate. HTTP on port 13443 redirects to `https://127.0.0.1:18443`. The API healthcheck uses HTTPS when TLS is configured. `make bootstrap-key` follows `ENV_FILE` and `PORT`. `make down-all` removes only the sandboxes of the workspace in that env file.
 
-- **Step policy**: agents declare business steps (`POST /api/v1/sessions/:id/steps`, MCP `declare_step` / `list_steps`). An external HTTP policy (`STEP_POLICY_URL`, HMAC-signed with `STEP_POLICY_SECRET`) sees the case history and allows or denies each step; it is fail-closed. Decisions are stored per case (migration 024) and written to the audit chain as `step.allowed` / `step.denied`. Enterprise overlays can supply their own `policy.StepHook`. See [docs/features/step-policy.md](docs/features/step-policy.md).
+### Added
+- **Step policy**: agents declare business steps (`POST /api/v1/sessions/:id/steps`, MCP `declare_step` / `list_steps`). An external HTTP policy (`STEP_POLICY_URL`, HMAC-signed with `STEP_POLICY_SECRET`) sees the case history and allows or denies each step; it is fail-closed. Decisions are stored per case (migration 025) and written to the audit chain as `step.allowed` / `step.denied`. Enterprise overlays can supply their own `policy.StepHook`. See [docs/features/step-policy.md](docs/features/step-policy.md).
+- **Production profile.** `make prod-env` writes `.env.production` and an API certificate. `make prod-up` starts a second stack (ports 18080, 13000, 18443, 15432, 16379, its own workspace) so a quickstart on 3000 and 8080 keeps running. The API starts with the production checks on: `policy/production.rego`, TLS, a metrics token, a Redis password, an image allowlist and `MAX_WORKSPACE_MB`. `DOCKER_RUNTIME` is `runsc` when gVisor is installed, otherwise `runc`. Caddy serves the dashboard over HTTPS for SSO cookies. Postgres in this profile stays on the compose network without TLS. `deployments/vaultrun-backup.timer` is a nightly `make backup`. gVisor and an XFS workspace disk are still host steps (`make gvisor`, `make xfs-workspace`).
+- **Audit key rotation.** `AUDIT_HMAC_PREVIOUS_KEYS` (comma-separated) still verifies audit entries, checkpoints, cost metrics and the chain head signed with a previous key. New entries are signed with `AUDIT_HMAC_KEY`. On startup the chain head is re-signed with the current key when it matches a previous one.
+
+---
+
+## [0.5.5] — 2026-11-24
+
+**Upgrade notes:**
+
+- Rebuild the dashboard image. The healthcheck binds Next.js correctly, and an expired SSO session shows "Sign in with SSO" without a reload.
+- Python package `vaultrun-sdk` 0.5.5 includes `whoami`.
+- Enterprise overlay is unchanged. Rebuild the API from this core to pick up the secrets broker.
+
+### Added
+- **Vault AppRole.** When `VAULT_TOKEN` is empty and `VAULT_ROLE_ID` plus `VAULT_SECRET_ID` are set, the API logs in, caches the client token, and refreshes it before the lease ends. A set token still skips the login. Optional `VAULT_NAMESPACE`, `VAULT_FIELD`, and `VAULT_VERSION` select the namespace, the KV field, and a KV v2 version.
+- **AWS instance role.** With `AWS_ACCESS_KEY_ID` unset, Secrets Manager uses IMDSv2. Environment keys still win. The region falls back to instance metadata. Only the API process may call the metadata address; sandbox egress does not.
+- **Azure Key Vault** (`SECRETS_PROVIDER=azure`). A service principal (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) or, without a client secret, the instance managed identity. The latest version of the named secret is fetched per run and not stored.
+- **`GET /api/v1/whoami` lists the secret names this key may inject**, and whether the allowlist is unrestricted. It does not return values. The MCP tool `whoami` prints the same thing, and `get_session` now includes `allowed_hosts`.
+- **Sandbox escape check in the quickstart.** With the network on, a session must not reach the metadata address or the host API, must not see the Docker socket or the host workspace directory, and must not be able to write the image root. The injected secret in that run's output is redacted.
+
+### Fixed
+- **An expired SSO session shows the SSO button immediately.** The provider list was thrown away when the saved sign-in was rejected, so the connect screen had only the API-key field until a reload.
+- **The dashboard healthcheck can succeed.** Next.js standalone binds `HOSTNAME`, and Docker sets that to the container name, which is the container IP. The check of `127.0.0.1:3000` therefore stayed unhealthy while the published port still worked. The process now binds `0.0.0.0` before Next reads the variable.
+- **A missing secret and a broken secrets backend are different answers.** `400 secret not found` stays the reply when the name has no value. A failed login, a refused address, or a backend that cannot be reached is `502 secret backend unavailable`. The backend's body stays in the API log.
+- **`make restore` no longer restores into Postgres while it is still initialising.** On an empty data directory the image starts a temporary server and then shuts it down. The first successful readiness check could fall in that window, and the restore failed with "the database system is shutting down".
+- **`.env.example` no longer points Vault at `127.0.0.1`.** The secrets client refuses loopback and private addresses, so that URL never connected.
+
+---
+
+## [0.5.4] — 2026-11-19
+
+**Upgrade notes:**
+
+- Enterprise: rebuild the overlay. A failed OIDC discovery or SAML setup no longer stops the API.
+
+### Fixed
+- **A failed OIDC discovery no longer restart-loops the API (Enterprise).** Discovery used to exit, and Compose started the process again forever. The error is still logged, OIDC stays off, and the rest of the API keeps running. The same applies when SAML metadata or its certificate cannot be loaded. A missing `SSO_SESSION_SECRET`, a bad `SSO_ROLE_MAPPING`, or `SSO_REQUIRE_LICENSE` without a license still refuses to start. Restart after fixing the issuer to turn SSO back on.
+- **`make gvisor` no longer prints `Overwriting runtime runsc not found: adding`.** That line is `runsc` saying the runtime was already registered. Other output, and a failed install, still show.
+- The README says a plain `docker compose up -d` returns before the dashboard is listening. `make up` waits; `--wait` does the same for Compose.
+
+---
+
+## [0.5.3] — 2026-11-19
+
+**Upgrade notes:**
+
+- Rebuild and restart the stack (`make up`). The DNS fix is in the API and in docker-guard; `make gvisor` does not need to be run again if `runsc` already has `--network=host`.
+
+### Fixed
+- **DNS under gVisor still failed after 0.5.2.** The allow for Docker's upstream resolvers was in the API, but it never reached iptables. `hostResolvers` reads `resolv.conf` with `cat` in the netpolicy helper, and docker-guard only permitted `iptables` and `ip6tables`, so the read failed and was ignored. `10.0.0.2` was therefore missing from the rules. The guard now allows `cat` of exactly `/etc/resolv.conf` and `/run/systemd/resolve/resolv.conf`, and a failed read is logged.
+- **Open internet still allowed DNS to any public resolver.** The chain ended in an accept for every other address, so a sandbox could query `8.8.8.8` or `1.1.1.1` on port 53. Port 53 is now dropped except to the allowed resolvers, before that accept. `allowed_hosts` already ended in a drop.
+- **A saved API key looked signed in.** The dashboard rendered before the key was checked, and the rejection only appeared on the next page. A saved key is checked before the dashboard is shown. Sign out always removes the key from this browser, even when the server cannot be reached.
+- **`make up` returned while the dashboard still refused connections.** It now waits until the dashboard port accepts a connection, and the frontend container has a health check.
+- The MCP curl examples omitted `Accept: application/json, text/event-stream`, which the streamable HTTP handler answers with `400`.
+
+---
+
+## [0.5.2] — 2026-11-18
+
+**Upgrade notes:**
+
+- Enterprise: set `SSO_ALLOW_PRIVATE_IDP=true` only if the identity provider is HTTP or on a private address (an internal Keycloak). The default still refuses those. `VAULTRUN_INSECURE_DEV` does not turn this on. Rebuild the overlay.
+- DNS in a gVisor sandbox needs both halves. 0.5.1's `make gvisor` (`--network=host`) was only the first. This release allows the query Docker forwards to the host resolver. Re-run `make gvisor` if `runsc` was registered without `--network=host`; the API warns at startup when that flag is missing.
+
+### Fixed
+- **DNS in a gVisor sandbox with open internet.** `make gvisor` makes Docker's resolver at `127.0.0.11` visible, and Docker forwards that query to the host's nameserver. That nameserver is almost always a private address (`10.0.0.2` in the report), and the egress rules dropped `10.0.0.0/8`, so the sandbox got `SERVFAIL`. Port 53 (UDP and TCP) is now allowed to `127.0.0.11`, to the bridge gateway and to those upstream resolvers. `allowed_hosts` was already fine, because those names go in `/etc/hosts`. Two gaps remained, fixed in 0.5.3: docker-guard refused the `cat` that reads the upstream address, so the allow was never installed, and the open-internet accept still let a sandbox query any public resolver on port 53.
+- **Internal identity provider (Enterprise).** The SSRF guard refused `http://` and every private address, including with `VAULTRUN_INSECURE_DEV=true`, and OIDC discovery then exited so the API restart-looped. `SSO_ALLOW_PRIVATE_IDP=true` is an explicit opt-in for the URLs the API fetches (discovery, token, JWKS, SAML metadata). Link-local and cloud-metadata addresses stay refused, redirects stay off, and the body and time limits stay. The startup log warns when the opt-in is on.
+- **`authorization_endpoint` is not fetched (Enterprise).** Discovery required that URL to be a public address. The API never connects to it; the browser does. It now has to be HTTPS, and the public-address check is skipped. The token and JWKS URLs stay fully checked unless the opt-in above is set.
+
+### Changed
+- The API logs a warning when `runsc` is registered without `--network=host`, and still starts. `make gvisor` on a runtime that is already registered prints `Overwriting runtime runsc not found: adding`; that line is from `runsc` and the install succeeds.
+
+---
+
+## [0.5.1] — 2026-11-18
+
+**Upgrade notes:**
+
+- Enterprise: rebuild the overlay. v0.5.0 cannot finish an SSO login in a real browser.
+- Re-run `make gvisor` if a sandbox with open internet cannot resolve hostnames.
+
+### Fixed
+- **OIDC sign-in from a real browser (Enterprise).** The pre-auth cookies `oidc_state`, `oidc_verifier` and `oidc_nonce` were `SameSite=Strict`. A browser does not send those on the top-level return from an external identity provider, so the callback failed with `invalid state`. They are `SameSite=Lax`, the same as the session cookie. Confirmed in a browser: v0.5.0 stays on the sign-in screen, this build lands on the dashboard.
+- **SAML sign-in does not depend on the cookie (Enterprise).** `saml_request_id` was `SameSite=Strict`, and the assertion comes back as a cross-site POST, which neither Strict nor Lax attaches a cookie to. The AuthnRequest ID is remembered on the server (Redis when it is configured, this process otherwise) and checked against `InResponseTo`. On HTTPS the cookie is also `SameSite=None; Secure`, which a browser does send on that POST. Plain HTTP cannot set `None` without `Secure`; the server-side check covers it.
+- **Hostnames under gVisor.** `make gvisor` registers `runsc` with `--network=host`, so a sandbox with open internet uses Docker's DNS (`127.0.0.11`). gVisor's own netstack never sees that resolver, so only IP addresses worked. `allowed_hosts` already did, because those names are written into `/etc/hosts`. Re-run `make gvisor` on an existing install. This was only half of the fix: Docker forwards the query to the host resolver, and 0.5.1 still dropped that private address. See 0.5.2.
+- **File list after a restore.** Restoring a snapshot or checkpoint wrote the files and left `GET /files` empty. The list is rebuilt from the workspace afterwards, and the dashboard reloads it after a run, a stream, an async run and a checkpoint restore.
+- **Checkpoint restore over a symlink.** A symlink planted where the archive has a file or directory made the restore report success and skip the entry. The symlink is removed without being followed, and the entry is written inside the workspace.
+- **Python SDK `download_workspace`.** `timeout=0` makes urllib3 raise. The download now has no timeout (`timeout=None`).
+- Community `GET /auth/providers` answers `200` with both providers off, so the dashboard no longer logs a 404 on every page. A session URL that is not a UUID shows "not found" without calling the API. The runs table scrolls sideways instead of clipping the status columns. The empty checkpoints tab says to tick "Enable session replay checkpoints" on New Session.
+- The README no longer says `make up` detects the Docker GID.
+
+### Security
+- **SSO requests to the identity provider (Enterprise).** OIDC discovery, the token exchange, JWKS fetches and SAML metadata URLs are HTTPS only, do not follow redirects, stop at 1 MiB and 15 seconds, and refuse private, link-local and metadata addresses at connect time.
+- **Stale OIDC signing keys (Enterprise).** A JWKS that cannot be refreshed is used for at most 24 hours (`SSO_JWKS_MAX_STALE_HOURS`, `0` refuses it) and then sign-in fails.
+- **SSO can require a license (Enterprise).** `SSO_REQUIRE_LICENSE=true` refuses to start SSO without a current Enterprise license. The default stays off so evaluation still works. `SSO_LICENSE_GRACE_HOURS` is how long SSO may continue after that license expires.
+
+---
+
+## [0.5.0] — 2026-11-18
+
+**Upgrade notes:**
+
+- Rotate `MASTER_API_KEY`, `AUDIT_HMAC_KEY`, `EVIDENCE_SIGNING_KEY`, `SSO_SESSION_SECRET` and the database password if untrusted users had API keys.
+- Run `make gvisor`, or set `DOCKER_RUNTIME=runc` to keep sandboxes on the host kernel.
+- Remove `DOCKER_GID` from `.env`.
+
+### Security
+- **The API no longer has the Docker socket.** Access to it is root on the host, so a bug in the API was a bug that could hand over the host. Under Compose a new `docker-guard` service (`vaultrun-api docker-guard`, `internal/dockerguard`) is the only container with the socket. It serves the Docker API to the API and forwards only what running sandboxes needs: containers with VaultRun's label, `no-new-privileges`, seccomp profile and runtime; no privileges, capabilities, host namespaces, devices or ports; bind mounts of a session directory only; exec, logs and file copies only in VaultRun's containers; iptables only on VaultRun's chains in the netpolicy helper. Everything else gets `403` and a log line. The workspace base directory now belongs to root (`0750`, group 65532): the guard creates and removes session directories and runs the XFS quota tool, so the API cannot swap a session directory for a symlink to a host path. The guard has no network, a read-only filesystem and three capabilities. `DOCKER_GID` and `scripts/detect-docker-gid.sh` are gone; the API logs a warning when it talks to Docker directly.
+- **gVisor by default.** Production starts (without `VAULTRUN_INSECURE_DEV`) refuse to run sandboxes on the shared host kernel unless `DOCKER_RUNTIME=runc` is set explicitly. `make gvisor` installs a pinned, checksum-verified gVisor release and registers it with Docker; `make up` sets `DOCKER_RUNTIME=runsc` when Docker has it.
+- **Run timeouts stop the command.** Docker cannot kill an exec'd process, so a run past its `timeout_seconds` used to be reported as `timeout` while it kept running in the sandbox. The API now mounts its own static binary read-only into every sandbox (`/.vaultrun/vr-exec`, from the `vaultrun-tools` volume) and runs each command under it in a process group of its own; at the deadline the group is killed. The run keeps its output, exits 124 and says so on stderr. Works under runc and gVisor; sandboxes created before keep the old behaviour until recreated.
+- **Hard workspace quota.** `WORKSPACE_QUOTA=xfs` gives every new session directory an XFS project quota of `MAX_WORKSPACE_MB`: writes past it fail with "No space left on device", with no overshoot. The workspace directory must be on XFS mounted with `prjquota`; the API sets the quota from a one-shot privileged container and refuses to start when the filesystem has no project quotas. CI tests it on a loop-mounted XFS under runc and gVisor.
+- **Critical: a sandbox could read the API's secrets.** File reads checked a workspace path for symlinks and opened it afterwards; the sandbox controls its workspace and could swap a directory for a symlink in between, making the API serve its own `/proc/self/environ` (master key, database password, audit, evidence and SSO signing keys) through a file download or the workspace zip. Any API key holder, or code an agent runs in a sandbox, could do it within seconds. Restoring a snapshot could likewise write through a symlink into another session's workspace. Every workspace file operation now goes through an `os.Root` (kernel-enforced, race-free confinement). Rotate `MASTER_API_KEY`, `AUDIT_HMAC_KEY`, `EVIDENCE_SIGNING_KEY`, `SSO_SESSION_SECRET` and the database password if untrusted users had API keys.
+- **Sandboxes with network could reach the host's network.** With `network_enabled` and no `allowed_hosts` a sandbox reached private ranges, the cloud metadata service (`169.254.169.254`) and services on the host; with `allowed_hosts`, the host itself was still reachable (traffic to it bypassed the rules). Such sessions now get filtered egress: internet yes, private/link-local/metadata ranges and the host no. `SANDBOX_ALLOW_PRIVATE_NETWORKS=true` restores access to private ranges.
+- **A sandbox could fill the host's disk.** `MAX_WORKSPACE_MB` only applied to uploads. Sandboxes over the cap are now paused (and runs refused with `507`) until files are deleted. `.env.example` sets 2048 MB; the API warns at startup when it is 0.
+- Request bodies are capped (10 MB; uploads at `MAX_FILE_MB` + 1 MB) instead of being read whole into memory or spooled to disk.
+- Dashboard: Next.js 15.5.28 (fixes a critical image-optimizer RCE and cache-poisoning advisories), `sharp` 0.35.5, the image optimizer is off, and every page sends a Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` and HSTS; `X-Powered-By` is gone.
+
+### Added
+- `make backup` writes the database (`pg_dump`), snapshots, artifacts and `.env` to `backups/<time>/` with checksums; `make restore BACKUP=...` puts them back on the same or a new host. [docs/operations.md](docs/operations.md) covers what a host failure loses, backups, restore, monitoring, upgrades and suggested wording for customer agreements. CI backs up, purges and restores the quickstart installation.
+- `make xfs-workspace` puts the workspaces on XFS with project quotas (a dedicated disk with `XFS_DEVICE`, or a preallocated image file), adds the mount to `/etc/fstab` and sets `WORKSPACE_QUOTA=xfs`; `make harden` runs it together with `make gvisor`. `make up` warns when `WORKSPACE_QUOTA=xfs` is set but the directory has no project quotas, and in production mode when `DOCKER_RUNTIME` is empty.
+- `vaultrun evidence export --all [--since --until] -d dir` exports every session's evidence pack for a period (failures are reported per session and fail the command at the end).
+- **External timestamps for evidence packs.** With `EVIDENCE_TSA_URL` every pack carries an RFC 3161 timestamp over its signature from an outside Time Stamping Authority, so its time no longer rests on the server's word (export fails with `502` when the TSA fails: fail closed). `vaultrun evidence verify` checks it (`--tsa-ca` for TSAs outside the system roots); `vaultrun evidence timestamp` stamps packs from servers that cannot reach a TSA. CI checks interoperability with a public TSA.
+- **Session evidence packs.** `GET /api/v1/sessions/:id/evidence` (CLI: `vaultrun evidence export`) returns a signed record of a session: its configuration and sandbox runtime, every command with exit code, output and the SHA-256 of the full output, the workspace files with SHA-256, and its audit entries with the server's verification result for each. It is signed with Ed25519 (`EVIDENCE_SIGNING_KEY`, generated by `make up`), so an auditor verifies it offline with only the public key (`GET /api/v1/evidence/public-key`, `vaultrun evidence public-key`): `vaultrun evidence verify pack.json --key vaultrun-evidence.pub`. A changed byte or another key gives `NOT VALID`. Regular keys get their own audit entries, the master key all of them; exports are audited as `evidence.exported`. See [docs/features/evidence-packs.md](docs/features/evidence-packs.md).
+- `DOCKER_RUNTIME` runs every sandbox under another OCI runtime; `runsc` gives each sandbox gVisor's user-space kernel, so code in a sandbox no longer talks to the host kernel directly. Warm pool containers use it too. The API refuses to start when the Docker daemon has not registered the runtime (no silent fallback to `runc`), and `session.created` audit entries record it. CI runs the end-to-end tests under gVisor as well. See [configuration.md](docs/configuration.md#sandbox-runtime-gvisor).
+- Under gVisor without `--nvproxy`, `gpu_enabled` sessions get `501` with the `runsc install` command that fixes it (and a startup warning), instead of `500 container creation failed`.
+- CI tests `allowed_hosts` enforcement (allowed IP reachable, other IPs blocked, iptables chain removed on delete) and the Playwright image, under `runc` and under gVisor.
+- **Single sign-on in the dashboard (VaultRun Enterprise).** The API accepts the SSO session cookie on `/api/v1` (before, SSO users signed in but got `401` everywhere). The dashboard forwards `/auth/*` to the API, shows **Sign in with SSO** / **Sign in with SAML** when the server offers them, and lets a signed-in user create a personal API key for the CLI, SDKs and MCP. Cookie-authenticated write requests must carry the `X-VaultRun-Client` header (CSRF protection). After sign-in the browser lands on `SSO_POST_LOGIN_URL` (default `/dashboard`). See [docs/sso-setup.md](docs/sso-setup.md).
+- `GET /api/v1/info`: version, edition, the sandbox runtime and whether evidence packs and timestamps are configured. `/health` reports the edition. The dashboard shows the edition in the sidebar, the isolation (gVisor or the Docker default) on the session page, and an **Export evidence** button there.
+- `make purge`: `make down-all`, and also delete the database, Redis and certificate volumes. `make down-all` now says those volumes are kept.
+
+### Fixed
+- The audit integrity check cached its verdict for up to 10 seconds, so the banner kept saying "passed" right after an entry was edited in the database. The cache is now dropped whenever any audit row or the chain head changes (a fingerprint computed in the database), and the response is marked `no-store`.
+- Dashboard: a new snapshot or artifact showed its creator as a raw key ID until the page was reloaded; the API now returns the name. Filtering sessions said "1 of 5 session". On API Keys, a regular key no longer sees the disabled **New Key** and **Refresh** buttons. Costs explains why ended sessions stay listed (their cost was incurred) and can hide them.
+- The Playwright browser image (`docker/browser-playwright-python.Dockerfile`) installed Chromium under `/root/.cache`, which the non-root sandbox user (with `HOME=/tmp`) never found, so browser sessions could not launch Chromium. Browsers now live in `/ms-playwright`, and the base is pinned to Debian bookworm, which Playwright 1.40 supports. Rebuild the image.
+- `TestApplyEgressPolicyValidIPPassesValidation` left an iptables chain behind when run as root.
+
+---
+
+## [0.4.12] — 2026-10-19
+
+The `v0.4.11` tag points at this same work, but it was created before these version strings were bumped. Repository rules do not allow moving or deleting that tag, so the versioned release is 0.4.12.
+
+### Changed
+- A regular key's session Audit tab lists only that key's entries, the same scope as the audit page, so it no longer shows a row the integrity banner calls "not visible to you". The tab has a chain-number column, and audit details shorten UUIDs (the full value is on hover).
+- The file list marks symlinks (dashboard badge, `symlink: true`, content type `inode/symlink`) instead of presenting them as regular files. Downloads stay on real files.
+- Dashboard: filtering sessions by status with an empty search says "No stopped sessions" (and the same for other statuses). New Session focuses the name field. Opening a session that does not exist no longer requests its runs, files and checkpoints. Costs shows four decimals for every amount under $1, including $0 Storage and Network.
+
+---
+
+## [0.4.10] — 2026-10-19
+
+### Changed
+- Audit: for a regular key, `chained_entries`/`legacy_entries` now count only that key's entries, and the warning says "marked Altered"/"marked Affected" (as in the table) instead of "Invalid".
+- `session.created` and `session.deleted` audit entries carry the session name (when set) and image.
+- `make up` says "docker compose reported an error" when compose fails and no longer claims a wait it did not do.
+- Dashboard: the session Audit tab shows key names, a signature column and readable details; "Show in table" moves focus to the entry; confirmation dialogs have `role="dialog"` and checkpoint restore/delete use them; an empty Docker Image (or too small CPU/memory) gives a field error; the Costs total shows 4 decimals for amounts under $1; the Command field is wider.
+- README: Linux users must log in again (or `newgrp docker`) after being added to the docker group.
+
+### Fixed
+- Audit retention now pauses (and logs why) when an entry in the middle of the log is dated before the cutoff but follows newer entries (backdated timestamp); nothing is deleted.
+
+---
+
+## [0.4.9] — 2026-10-19
+
+**Security release:** the artifact endpoint followed symlinks (see Fixed). Upgrade if sandboxes run code you do not fully trust. No migrations or new settings.
+
+### Changed
+- The MCP HTTP server's `/metrics` is no longer open when only the server bearer token is set: it takes `MCP_METRICS_TOKEN`, else `METRICS_TOKEN`, else the server's own bearer token. It stays open only when none of them exist.
+- `exec` runs as the user the container was started with, so sandboxes created before v0.4.7 (user `nobody`) keep working next to new ones (API uid).
+- Dashboard: typing a command line in Command no longer duplicates the suggested arguments (the suggestion is dropped as soon as you type your own command).
+
+### Fixed
+- Security: promoting a workspace file to an artifact followed symlinks, so a sandbox could create `ln -s /etc/passwd leak` and read host/API-container files (or other sessions' workspaces) through the artifact download. It now goes through the same symlink-checked open as file download. Deleting a file through a symlinked directory could remove files outside the workspace; it now resolves the parent directory first.
+- Downloading a directory returned `200` with an empty body; it is now `400`. `workspace.zip` no longer aborts on a symlink to a directory, and backslashes in file names are replaced so Windows extractors cannot be tricked into a path traversal.
+- `allowed_hosts` is validated up front (hostname, IP or CIDR; no private, loopback, link-local or metadata targets; no unresolvable names; at most 64 entries) and answers `400` with the reason instead of `500 container creation failed`. CIDR blocks, documented before, now actually work. Too small `cpu_limit`/`memory_limit_mb` (below 0.01 / 6) are `400` as well.
+- `working_dir` is cleaned and checked before the run is created: `..` segments and relative paths return `400` instead of a failed run.
+- Uploads into sessions created before v0.4.7 no longer change the session directory to `0700` (which locked their `nobody` sandbox out of `/workspace`); upload errors no longer contain host paths.
+- Label limits (32 labels, 63/256 characters), API key names (1-64 characters, no control characters) and `.`/`/` as upload path are validated.
+- `scripts/ensure-secrets.sh` replaced the old password in `DATABASE_URL` as a regular expression; a password containing `.`, `*` or `&` could corrupt the URL.
+- Docs: resource limit violations are HTTP 400, not 422.
 
 ---
 
@@ -815,6 +1000,12 @@ and enterprise SSO.
 - OpenAPI spec at `docs/openapi.yaml`
 - Architecture, security, configuration, and secrets documentation in `docs/`
 
+[0.5.5]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.5
+[0.5.4]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.4
+[0.5.3]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.3
+[0.5.2]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.2
+[0.5.1]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.1
+[0.5.0]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.0
 [0.2.1]: https://github.com/nickvd7/vaultrun/releases/tag/v0.2.1
 [0.2.0]: https://github.com/nickvd7/vaultrun/releases/tag/v0.2.0
 [0.1.1]: https://github.com/nickvd7/vaultrun/releases/tag/v0.1.1

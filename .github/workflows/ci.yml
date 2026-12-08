@@ -31,7 +31,15 @@ jobs:
           done
 
       - name: Unit tests
-        run: go test ./internal/... ./cmd/api/middleware/... ./cmd/ci-runner/... ./sdk/go/... ./sdk/mcp/... -race -timeout 120s
+        run: go test ./internal/... ./cmd/api/middleware/... ./cmd/ci-runner/... ./cmd/cli/... ./sdk/go/... ./sdk/mcp/... -race -timeout 120s
+
+      # Real RFC 3161 TSA, verified against the system roots. Informational:
+      # an outage at the public TSA must not block unrelated changes.
+      - name: Evidence timestamps against a public TSA (informational)
+        continue-on-error: true
+        run: go test ./internal/evidence/ -run TestRealTSA -v -count=1
+        env:
+          VAULTRUN_TEST_TSA_URL: http://timestamp.digicert.com
 
   integration:
     name: Handler integration tests
@@ -128,6 +136,93 @@ jobs:
         run: go test -tags e2e ./cmd/api/ -v -timeout 300s
         env:
           INTEGRATION_DSN: postgres://vaultrun:testpassword@localhost:5432/vaultrun_e2e?sslmode=disable
+
+      - name: Build browser image
+        run: docker build -f docker/browser-playwright-python.Dockerfile -t vaultrun/browser:playwright-python .
+
+      # allowed_hosts needs iptables, so the test binary runs as root; it is
+      # built as the runner user so the Go cache stays theirs. The runner's
+      # sudo ignores -E, so the test variables are passed explicitly.
+      - name: Network allowlist and browser tests (runc)
+        run: |
+          set -o pipefail
+          go test -c -tags e2e -o "$RUNNER_TEMP/docker.test" ./internal/docker/
+          sudo VAULTRUN_TEST_RUNTIME="$VAULTRUN_TEST_RUNTIME" VAULTRUN_TEST_BROWSER_IMAGE="$VAULTRUN_TEST_BROWSER_IMAGE" "$RUNNER_TEMP/docker.test" -test.run 'TestEgressAllowlistE2E|TestEgressOpenInternetE2E|TestBrowserImageE2E' -test.v -test.timeout 300s 2>&1 | tee out.txt
+          # A skip (no internet, missing image) must not pass for coverage.
+          grep -q -- '--- PASS: TestEgressAllowlistE2E' out.txt && grep -q -- '--- PASS: TestEgressOpenInternetE2E' out.txt && grep -q -- '--- PASS: TestBrowserImageE2E' out.txt
+        env:
+          VAULTRUN_TEST_BROWSER_IMAGE: vaultrun/browser:playwright-python
+
+      # The run supervisor stops timed-out commands; WORKSPACE_QUOTA=xfs gives
+      # each workspace a hard limit with XFS project quotas on a loop mount.
+      - name: Run timeouts and workspace quota (runc)
+        run: |
+          set -o pipefail
+          sudo apt-get install -y -q xfsprogs >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q xfsprogs >/dev/null)
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/vr-exec" ./cmd/vr-exec
+          go test -c -tags e2e -o "$RUNNER_TEMP/quota.test" ./internal/quota/
+          go test -tags e2e ./internal/docker/ -run TestRuntimeTimeoutStopsCommandE2E -v -timeout 300s 2>&1 | tee out.txt
+          VAULTRUN_TEST_SUPERVISOR="$RUNNER_TEMP/vr-exec" go test -tags e2e ./internal/dockerguard/ -run TestGuardE2E -v -timeout 300s 2>&1 | tee -a out.txt
+          sudo VAULTRUN_TEST_SUPERVISOR="$RUNNER_TEMP/vr-exec" "$RUNNER_TEMP/quota.test" -test.run TestXFSWorkspaceQuotaE2E -test.v -test.timeout 300s 2>&1 | tee -a out.txt
+          grep -q -- '--- PASS: TestRuntimeTimeoutStopsCommandE2E' out.txt && grep -q -- '--- PASS: TestXFSWorkspaceQuotaE2E' out.txt && grep -q -- '--- PASS: TestGuardE2E' out.txt
+          grep -q 'guarded=true' out.txt
+
+      # make xfs-workspace on a fresh host: image file, fstab, .env; then the
+      # quota check the API runs at startup, a second run, and a remount from fstab.
+      - name: Host setup for the workspace quota (make xfs-workspace)
+        run: |
+          WS="$RUNNER_TEMP/xfs-ws" ENV="$RUNNER_TEMP/xfs.env"
+          printf 'WORKSPACE_HOST_DIR=%s\nMAX_WORKSPACE_MB=0\nWORKSPACE_QUOTA=\n' "$WS" > "$ENV"
+          sudo cp /etc/fstab "$RUNNER_TEMP/fstab.orig"
+          XFS_SIZE=300M ./scripts/setup-xfs-workspace.sh "$ENV"
+          grep -qx 'WORKSPACE_QUOTA=xfs' "$ENV" && grep -qx 'MAX_WORKSPACE_MB=2048' "$ENV"
+          grep -q " $WS xfs loop,prjquota," /etc/fstab
+          [ "$(sudo stat -c %u:%g:%a "$WS")" = "0:65532:750" ]
+          sudo "$RUNNER_TEMP/vr-exec" xfs-quota check "$WS"
+          ./scripts/setup-xfs-workspace.sh "$ENV" | grep -q 'already XFS with project quotas'
+          [ "$(grep -c " $WS " /etc/fstab)" = 1 ]
+          sudo umount "$WS" && sudo mount "$WS" && sudo "$RUNNER_TEMP/vr-exec" xfs-quota check "$WS"
+          ./scripts/check-env.sh "$ENV" 2>&1 | { ! grep -q 'not on XFS'; }
+          sudo umount "$WS" && sudo cp "$RUNNER_TEMP/fstab.orig" /etc/fstab
+          ./scripts/check-env.sh "$ENV" 2>&1 | grep -q 'not on XFS mounted with prjquota'
+
+      # DOCKER_RUNTIME=runsc: the same flow with every sandbox under gVisor.
+      # make gvisor's script: pinned release, checksum, runsc install, reload
+      # (not restart: the Postgres service container keeps running).
+      - name: Install gVisor (make gvisor)
+        run: |
+          ./scripts/install-gvisor.sh
+          docker info --format '{{json .Runtimes}}' | grep -q runsc
+
+      - name: Sandbox runtime tests (gVisor)
+        run: go test -tags e2e ./internal/docker/ ./internal/warmpool/ -run Runtime -v -timeout 300s
+        env:
+          VAULTRUN_TEST_RUNTIME: runsc
+
+      - name: Workspace quota and docker guard (gVisor)
+        run: |
+          set -o pipefail
+          sudo VAULTRUN_TEST_RUNTIME=runsc VAULTRUN_TEST_SUPERVISOR="$RUNNER_TEMP/vr-exec" "$RUNNER_TEMP/quota.test" -test.run TestXFSWorkspaceQuotaE2E -test.v -test.timeout 300s 2>&1 | tee out.txt
+          grep -q -- '--- PASS: TestXFSWorkspaceQuotaE2E' out.txt && grep -q 'runtime=runsc, guarded=true' out.txt
+          VAULTRUN_TEST_RUNTIME=runsc VAULTRUN_TEST_SUPERVISOR="$RUNNER_TEMP/vr-exec" go test -tags e2e ./internal/dockerguard/ -run TestGuardE2E -v -timeout 300s 2>&1 | tee out.txt
+          grep -q -- '--- PASS: TestGuardE2E' out.txt && grep -q 'runtime=runsc' out.txt
+
+      - name: Network allowlist and browser tests (gVisor)
+        run: |
+          set -o pipefail
+          sudo VAULTRUN_TEST_RUNTIME="$VAULTRUN_TEST_RUNTIME" VAULTRUN_TEST_BROWSER_IMAGE="$VAULTRUN_TEST_BROWSER_IMAGE" "$RUNNER_TEMP/docker.test" -test.run 'TestEgressAllowlistE2E|TestEgressOpenInternetE2E|TestBrowserImageE2E' -test.v -test.timeout 300s 2>&1 | tee out.txt
+          grep -q -- '--- PASS: TestEgressAllowlistE2E' out.txt && grep -q -- '--- PASS: TestEgressOpenInternetE2E' out.txt && grep -q -- '--- PASS: TestBrowserImageE2E' out.txt && grep -q 'runtime=runsc' out.txt
+        env:
+          VAULTRUN_TEST_RUNTIME: runsc
+          VAULTRUN_TEST_BROWSER_IMAGE: vaultrun/browser:playwright-python
+
+      - name: E2E smoke test (gVisor)
+        run: |
+          PGPASSWORD=testpassword psql -h localhost -U vaultrun -d vaultrun_e2e -c 'CREATE DATABASE vaultrun_e2e_gvisor'
+          go test -tags e2e ./cmd/api/ -v -timeout 300s
+        env:
+          DOCKER_RUNTIME: runsc
+          INTEGRATION_DSN: postgres://vaultrun:testpassword@localhost:5432/vaultrun_e2e_gvisor?sslmode=disable
 
   python-sdk:
     name: Python SDK tests

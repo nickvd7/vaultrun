@@ -3,7 +3,7 @@
 Model Context Protocol server that exposes all VaultRun capabilities as tools.
 Works with Claude Desktop, Claude Code, OpenAI, OpenRouter, and any MCP-compatible platform.
 
-**73 tools · stdio + HTTP transports · AWS · databases · GitHub CI · Flowd (opt-in)**
+**74 tools · stdio + HTTP transports · AWS · databases · GitHub CI · Flowd (opt-in)**
 
 ## Build
 
@@ -117,20 +117,21 @@ VAULTRUN_API_KEY=vr_yourkeyhere \
 
 ## All tools
 
-Core: **53 tools**. With `MCP_FLOWD_ENABLED=true`: **59 tools**.
+Core: **74 tools**. With `MCP_FLOWD_ENABLED=true`: **80 tools**.
 
-### Sandbox (13 tools)
+### Sandbox (14 tools)
 
 | Tool | Required params | Description |
 |---|---|---|
+| `whoami` | — | Secret names this API key may inject, and whether it is the master key. No values. |
 | `create_session` | — | Create an isolated Docker sandbox. Returns `session_id`. |
 | `list_sessions` | — | List all active sessions. |
-| `get_session` | `session_id` | Get session details (status, image, resource limits). |
+| `get_session` | `session_id` | Get session details, including `allowed_hosts`. |
 | `delete_session` | `session_id` | Delete session, container, and workspace. |
 | `run_command` | `session_id`, `command` | Execute a command inside the sandbox. |
 | `upload_file` | `session_id`, `path`, `content` | Write a file into the sandbox workspace. |
 | `read_file` | `session_id`, `path` | Read a file from the sandbox workspace. |
-| `list_files` | `session_id` | List files in the sandbox workspace. |
+| `list_files` | `session_id` | List files in the sandbox workspace. Symlinks are marked. |
 | `delete_file` | `session_id`, `path` | Delete a file from the sandbox workspace. |
 | `get_run` | `run_id` | Get run details (stdout, stderr, exit code, duration). |
 | `list_runs` | `session_id` | List all command runs for a session. |
@@ -308,6 +309,7 @@ VAULTRUN_BASE_URL=http://localhost:8080 VAULTRUN_API_KEY=vr_... \
 curl -s -X POST http://localhost:8090/mcp \
   -H 'Authorization: Bearer test' \
   -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
   | jq '.result.tools | length'
 # → 53 (59 with MCP_FLOWD_ENABLED=true)
@@ -315,6 +317,7 @@ curl -s -X POST http://localhost:8090/mcp \
 # Without token → 401
 curl -s -X POST http://localhost:8090/mcp \
   -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
   | jq .
 # → {"error":"unauthorized"}

@@ -101,4 +101,4 @@ Each decision is one audit entry, `step.allowed` or `step.denied`, with `step_id
 - `internal/steps/` — service, Postgres repo
 - `cmd/api/handlers/steps.go` — API
 - `sdk/mcp/steps.go` — MCP tools
-- `migrations/024_session_steps.*.sql`
+- `migrations/025_session_steps.*.sql`

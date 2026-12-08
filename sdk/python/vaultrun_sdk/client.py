@@ -74,6 +74,7 @@ class File:
     size_bytes: int
     content_type: str
     created_at: str
+    symlink: bool = False
 
 
 @dataclass
@@ -458,11 +459,25 @@ class Client:
         self._raise_for_status(resp)
         return resp.content
 
+    def export_evidence(self, session_id: str) -> bytes:
+        """Download the session's signed evidence pack.
+
+        Write the bytes to a file and verify it offline with
+        ``vaultrun evidence verify pack.json --key vaultrun-evidence.pub``.
+        The server needs ``EVIDENCE_SIGNING_KEY``.
+        """
+        resp = self._session.get(
+            self.base_url + f"/api/v1/sessions/{session_id}/evidence",
+            timeout=self._timeout,
+        )
+        self._raise_for_status(resp)
+        return resp.content
+
     def download_workspace(self, session_id: str) -> bytes:
         """Download the entire session workspace as a ZIP archive."""
         resp = self._session.get(
             self.base_url + f"/api/v1/sessions/{session_id}/workspace.zip",
-            timeout=0,  # no timeout — workspace may be large
+            timeout=None,  # no timeout — a large workspace must not be cut off. 0 makes urllib3 raise.
         )
         self._raise_for_status(resp)
         return resp.content
@@ -800,6 +815,15 @@ class Client:
         computed = mac.hexdigest()
         return hmac.compare_digest(computed, expected)
 
+    def whoami(self) -> dict:
+        """What this API key may do.
+
+        ``secrets.unrestricted`` is true for the master key and for a key
+        with no allowlist. ``secrets.allowed`` is the list of secret names
+        the key may inject. Values are never returned.
+        """
+        return self._get("/api/v1/whoami")
+
     # --- Internal helpers ---
 
     def _get(self, path: str) -> dict:
@@ -903,6 +927,7 @@ class Client:
             size_bytes=d["size_bytes"],
             content_type=d["content_type"],
             created_at=d["created_at"],
+            symlink=bool(d.get("symlink", False)),
         )
 
     @staticmethod

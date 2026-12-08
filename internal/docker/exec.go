@@ -6,12 +6,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/docker/docker/api/types"
 
 	"github.com/nickvd7/vaultrun/internal/sandboxuser"
+	"github.com/nickvd7/vaultrun/internal/supervise"
 )
 
 // ExecConfig holds parameters for running a command inside a container.
@@ -95,12 +97,35 @@ func (c *Client) execInternal(ctx context.Context, cfg ExecConfig, stdout, stder
 	if workingDir == "" {
 		workingDir = "/workspace"
 	}
-	// Restrict working_dir to the workspace or /tmp to prevent access to
-	// arbitrary container filesystem paths (e.g. /proc, /etc).
-	if workingDir != "/workspace" && workingDir != "/tmp" &&
-		!strings.HasPrefix(workingDir, "/workspace/") &&
-		!strings.HasPrefix(workingDir, "/tmp/") {
-		return nil, fmt.Errorf("working_dir must be within /workspace or /tmp, got: %q", workingDir)
+	var err error
+	workingDir, err = NormalizeWorkingDir(workingDir)
+	if err != nil {
+		return nil, err
+	}
+
+	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+
+	execUser := sandboxuser.User()
+	supervised := false
+	if info, err := c.inner.ContainerInspect(ctx, cfg.ContainerID); err == nil && info.Config != nil {
+		if info.Config.User != "" {
+			// Sandboxes created before v0.4.7 run as "nobody"; exec as the user the
+			// container was started with so their files stay writable.
+			execUser = info.Config.User
+		}
+		supervised = info.Config.Labels[labelSupervisor] == "1"
+	}
+	// In a supervised sandbox the supervisor kills the command's process group
+	// at the deadline; the API waits a little longer so it can report that.
+	// Without it, a timed-out command keeps running (Docker cannot kill an
+	// exec), so the API only stops waiting.
+	waitFor := timeout
+	if supervised {
+		cmd = supervise.Args(timeout, cfg.Command, cfg.Args)
+		waitFor = timeout + 5*time.Second
 	}
 
 	execID, err := c.inner.ContainerExecCreate(ctx, cfg.ContainerID, types.ExecConfig{
@@ -109,7 +134,7 @@ func (c *Client) execInternal(ctx context.Context, cfg ExecConfig, stdout, stder
 		WorkingDir:   workingDir,
 		AttachStdout: true,
 		AttachStderr: true,
-		User:         sandboxuser.User(),
+		User:         execUser,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("exec create: %w", err)
@@ -121,11 +146,7 @@ func (c *Client) execInternal(ctx context.Context, cfg ExecConfig, stdout, stder
 	}
 	defer resp.Close()
 
-	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
-	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
+	timeoutCtx, cancel := context.WithTimeout(ctx, waitFor)
 	defer cancel()
 
 	start := time.Now()
@@ -162,6 +183,10 @@ func (c *Client) execInternal(ctx context.Context, cfg ExecConfig, stdout, stder
 	res := &ExecResult{
 		ExitCode:   inspect.ExitCode,
 		DurationMS: durationMS,
+	}
+	if supervised && inspect.ExitCode == supervise.ExitTimeout && time.Duration(durationMS)*time.Millisecond >= timeout {
+		// The supervisor stopped the command at its deadline.
+		res.TimedOut = true
 	}
 	if inspect.ExitCode == ExitCodeSIGKILL {
 		if info, err := c.inner.ContainerInspect(ctx, cfg.ContainerID); err == nil && info.ContainerJSONBase != nil {
@@ -258,4 +283,22 @@ func (lw *limitedWriter) Write(p []byte) (int, error) {
 	n, err := lw.w.Write(p)
 	lw.n += int64(n)
 	return n, err
+}
+
+// NormalizeWorkingDir cleans a requested working directory and restricts it to
+// /workspace or /tmp, which prevents access to arbitrary container paths such
+// as /proc or /etc (including via ".." segments).
+func NormalizeWorkingDir(wd string) (string, error) {
+	if wd == "" {
+		return "/workspace", nil
+	}
+	if !strings.HasPrefix(wd, "/") {
+		return "", fmt.Errorf("working_dir must be an absolute path within /workspace or /tmp, got: %q", wd)
+	}
+	wd = path.Clean(wd)
+	if wd != "/workspace" && wd != "/tmp" &&
+		!strings.HasPrefix(wd, "/workspace/") && !strings.HasPrefix(wd, "/tmp/") {
+		return "", fmt.Errorf("working_dir must be within /workspace or /tmp, got: %q", wd)
+	}
+	return wd, nil
 }

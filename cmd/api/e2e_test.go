@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -43,6 +44,8 @@ import (
 	"github.com/nickvd7/vaultrun/internal/cost"
 	dbpkg "github.com/nickvd7/vaultrun/internal/db"
 	dockerpkg "github.com/nickvd7/vaultrun/internal/docker"
+	"github.com/nickvd7/vaultrun/internal/evidence"
+	"github.com/nickvd7/vaultrun/internal/evidence/evidencetest"
 	"github.com/nickvd7/vaultrun/internal/jobqueue"
 	"github.com/nickvd7/vaultrun/internal/missions"
 	"github.com/nickvd7/vaultrun/internal/policy"
@@ -69,6 +72,11 @@ func TestE2ESmoke(t *testing.T) {
 	// Verify Docker daemon is actually reachable.
 	if _, err := dockerClient.Inner().Ping(ctx); err != nil {
 		t.Skipf("Docker ping failed — skipping E2E: %v", err)
+	}
+	// Same startup check as main.go; it also learns whether a GPU can be
+	// passed through under DOCKER_RUNTIME.
+	if err := dockerClient.CheckRuntime(ctx); err != nil {
+		t.Fatalf("DOCKER_RUNTIME: %v", err)
 	}
 
 	// Ensure the sandbox image is locally available. If CI has already pre-pulled
@@ -99,15 +107,29 @@ func TestE2ESmoke(t *testing.T) {
 
 	// ── 2. Build the full router ──────────────────────────────────────────────
 	wsDir := t.TempDir()
+	evidenceKey, _, err := evidence.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsa := evidencetest.NewTSA(t, evidencetest.Options{})
 	cfg := &config.Config{
 		Auth: config.AuthConfig{MasterKey: e2eMasterKey},
 		Docker: config.DockerConfig{
 			DefaultImage:    e2eImage,
 			ContainerPrefix: "vaultrun-e2e",
 			NetworkName:     "none",
+			// No session in this test asks for a GPU except
+			// gpu_rejected_without_nvproxy, which must be refused before any
+			// container is created.
+			GPUDevices: "all",
 		},
 		Server:    config.ServerConfig{RateLimit: 0},
 		Workspace: config.WorkspaceConfig{BaseDir: wsDir, MaxFileMB: 100},
+		Observability: config.ObservabilityConfig{
+			EvidenceSigningKey: evidenceKey,
+			EvidenceTSAURL:     tsa.URL,
+			EvidenceTSACAFile:  tsa.RootFile,
+		},
 	}
 
 	al := audit.New(db, "")
@@ -185,6 +207,21 @@ func TestE2ESmoke(t *testing.T) {
 	if t.Failed() || sessionID == "" {
 		t.Fatal("session setup failed — aborting E2E")
 	}
+
+	// Under gVisor without --nvproxy a GPU session cannot start; the API must
+	// refuse it with a reason instead of failing container creation.
+	t.Run("gpu_rejected_without_nvproxy", func(t *testing.T) {
+		if dockerClient.GPUSupported() == nil {
+			t.Skip("runtime supports GPU passthrough (or is not gVisor)")
+		}
+		code, body := c.postStatus("/api/v1/sessions", map[string]any{
+			"image":       e2eImage,
+			"gpu_enabled": true,
+		})
+		if code != http.StatusNotImplemented || !strings.Contains(body, "nvproxy") {
+			t.Fatalf("gpu session: want 501 mentioning nvproxy, got %d: %s", code, body)
+		}
+	})
 
 	// ── 6. Upload a Python script ─────────────────────────────────────────────
 	t.Run("upload_file", func(t *testing.T) {
@@ -270,6 +307,14 @@ sys.exit(0)
 		for _, l := range logs {
 			entry := l.(map[string]any)
 			seen[entry["action"].(string)] = true
+			// With DOCKER_RUNTIME set (CI runs this test under gVisor), the
+			// signed session.created entry names the runtime.
+			if entry["action"] == "session.created" {
+				meta, _ := entry["metadata"].(map[string]any)
+				if want := dockerClient.Runtime(); want != "" && meta["runtime"] != want {
+					t.Errorf("audit_trail: session.created runtime = %v, want %q", meta["runtime"], want)
+				}
+			}
 		}
 
 		required := []string{
@@ -351,6 +396,80 @@ sys.exit(0)
 		}
 		if !found {
 			t.Errorf("artifact_detection: /artifact.txt not found in file list after run; files: %v", files)
+		}
+	})
+
+	// ── 14. Evidence pack — export, verify offline, check contents ────────────
+	t.Run("evidence_pack", func(t *testing.T) {
+		keyResp := c.getMap("/api/v1/evidence/public-key")
+		pemStr, _ := keyResp["public_key_pem"].(string)
+		pub, err := evidence.ParsePublicKeyPEM([]byte(pemStr))
+		if err != nil {
+			t.Fatalf("public key: %v", err)
+		}
+		raw := c.getRaw("/api/v1/sessions/" + sessionID + "/evidence")
+		pack, err := evidence.Verify(raw, pub)
+		if err != nil {
+			t.Fatalf("verify exported pack: %v", err)
+		}
+		exported, _ := evidence.Open(raw)
+		if _, err := evidence.VerifyTimestamp(exported, tsa.Roots); err != nil {
+			t.Errorf("pack timestamp: %v", err)
+		}
+
+		if pack.Session.ID != sessionID || pack.Session.Image != e2eImage || pack.Session.Runtime != dockerClient.Runtime() {
+			t.Errorf("session = %+v", pack.Session)
+		}
+		if pack.Audit.Scope != evidence.AuditScopeAll || pack.ExportedBy != "master" {
+			t.Errorf("master export: scope=%q exported_by=%q", pack.Audit.Scope, pack.ExportedBy)
+		}
+		var helloRun *evidence.Run
+		for i, r := range pack.Runs {
+			if len(r.Args) > 0 && r.Args[0] == "/workspace/hello.py" {
+				helloRun = &pack.Runs[i]
+			}
+		}
+		if helloRun == nil || helloRun.ExitCode == nil || *helloRun.ExitCode != 0 ||
+			!strings.Contains(helloRun.Stdout, "hello from vaultrun e2e") || helloRun.StdoutSHA256 != evidence.SHA256Hex(helloRun.Stdout) {
+			t.Errorf("hello.py run missing or wrong: %+v", helloRun)
+		}
+		for i := 1; i < len(pack.Runs); i++ {
+			if pack.Runs[i].CreatedAt.Before(pack.Runs[i-1].CreatedAt) {
+				t.Errorf("runs not oldest first")
+			}
+		}
+		files := map[string]string{}
+		for _, f := range pack.Files {
+			files[f.Path] = f.SHA256
+		}
+		if files["/artifact.txt"] != evidence.SHA256Hex("detected") || files["/hello.py"] == "" {
+			t.Errorf("files = %v", files)
+		}
+		actions := map[string]bool{}
+		for _, e := range pack.Audit.Entries {
+			actions[e.Action] = true
+		}
+		for _, a := range []string{"session.created", "file.uploaded", "command.started", "command.finished"} {
+			if !actions[a] {
+				t.Errorf("audit entries lack %s: %v", a, actions)
+			}
+		}
+
+		// One changed byte anywhere in the pack breaks the signature.
+		var env evidence.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatal(err)
+		}
+		env.Pack = bytes.Replace(env.Pack, []byte("hello from vaultrun e2e"), []byte("hello from vaultrun E2E"), 1)
+		tampered, _ := json.Marshal(env)
+		if _, err := evidence.Verify(tampered, pub); !errors.Is(err, evidence.ErrBadSignature) {
+			t.Errorf("tampered pack: want ErrBadSignature, got %v", err)
+		}
+
+		// The export itself is audited.
+		audit := c.getMap("/api/v1/audit?session_id=" + sessionID + "&action=evidence.exported")
+		if logs, _ := audit["audit_logs"].([]any); len(logs) != 1 {
+			t.Errorf("want one evidence.exported entry, got %d", len(logs))
 		}
 	})
 }
@@ -453,6 +572,40 @@ func (c *smokeClient) postMap(path string, body map[string]any) map[string]any {
 		c.t.Fatalf("POST %s: decode: %v (body: %s)", path, err, raw)
 	}
 	return m
+}
+
+// postStatus posts body and returns the status code and raw response, for
+// requests that are expected to fail.
+func (c *smokeClient) postStatus(path string, body map[string]any) (int, string) {
+	c.t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, c.base+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", c.key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatalf("POST %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw)
+}
+
+// getRaw returns the body of a successful GET.
+func (c *smokeClient) getRaw(path string) []byte {
+	c.t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, c.base+path, nil)
+	req.Header.Set("X-API-Key", c.key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatalf("GET %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		c.t.Fatalf("GET %s: status %d: %s", path, resp.StatusCode, body)
+	}
+	return body
 }
 
 func (c *smokeClient) deleteRaw(path string) {

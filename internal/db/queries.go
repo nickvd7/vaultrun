@@ -202,6 +202,29 @@ func ListFiles(ctx context.Context, db *sqlx.DB, sessionID uuid.UUID) ([]*models
 	return files, err
 }
 
+// ReplaceSessionFiles replaces every file row for a session with files.
+// Used after a snapshot or checkpoint restore, which writes the workspace
+// on disk and would otherwise leave the files table empty or stale.
+func ReplaceSessionFiles(ctx context.Context, db *sqlx.DB, sessionID uuid.UUID, files []*models.File) error {
+	tx, err := db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM files WHERE session_id = $1`, sessionID); err != nil {
+		return err
+	}
+	if len(files) > 0 {
+		if _, err := tx.NamedExecContext(ctx, `
+			INSERT INTO files (id, session_id, path, size_bytes, content_type, created_at, updated_at)
+			VALUES (:id, :session_id, :path, :size_bytes, :content_type, :created_at, :updated_at)
+		`, files); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func DeleteFile(ctx context.Context, db *sqlx.DB, sessionID uuid.UUID, path string) error {
 	res, err := db.ExecContext(ctx, `DELETE FROM files WHERE session_id = $1 AND path = $2`, sessionID, path)
 	if err != nil {
@@ -336,9 +359,9 @@ func DeleteUnchainedAuditBefore(ctx context.Context, q ExecQuerier, before time.
 	return res.RowsAffected()
 }
 
-// AuditFilter narrows an audit log query. SessionID and Actor are the access
-// scope (SessionID wins, matching the long-standing behaviour); ActionPrefix,
-// From and To are optional user filters.
+// AuditFilter narrows an audit log query. SessionID and Actor are both applied
+// when set, so a regular key looking at one session still only sees its own
+// entries. ActionPrefix, From and To are optional user filters.
 type AuditFilter struct {
 	SessionID    *uuid.UUID
 	Actor        string
@@ -360,7 +383,8 @@ func (f AuditFilter) where() (string, []interface{}) {
 	}
 	if f.SessionID != nil {
 		add("session_id = $%d", *f.SessionID)
-	} else if f.Actor != "" {
+	}
+	if f.Actor != "" {
 		add("actor = $%d", f.Actor)
 	}
 	if f.ActionPrefix != "" {
@@ -406,8 +430,8 @@ func CountAuditLogsFiltered(ctx context.Context, db *sqlx.DB, f AuditFilter) (in
 }
 
 // ListAuditLogs returns audit log entries. When actor is non-empty only
-// that actor's log entries are returned (tenant isolation). When sessionID
-// is set it takes precedence. Master key passes actor="".
+// that actor's log entries are returned (tenant isolation), including when
+// sessionID is also set. Master key passes actor="".
 // Initialises the slice to non-nil so JSON always encodes [] instead of null.
 func ListAuditLogs(ctx context.Context, db *sqlx.DB, sessionID *uuid.UUID, actor string, limit, offset int) ([]*models.AuditLog, error) {
 	return ListAuditLogsFiltered(ctx, db, AuditFilter{SessionID: sessionID, Actor: actor}, limit, offset)

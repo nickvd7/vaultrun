@@ -122,7 +122,7 @@ func TestIsIPT6NotFound(t *testing.T) {
 func TestApplyEgressPolicyInvalidDNSServer(t *testing.T) {
 	cases := []string{"", "not-an-ip", "256.0.0.1", "::xyz"}
 	for _, dns := range cases {
-		err := applyEgressPolicy("vr-abc123def456", "br-abc123def456", dns, nil)
+		err := applyEgressPolicy("vr-abc123def456", "br-abc123def456", dns, nil, false)
 		if err == nil {
 			t.Errorf("dnsServer=%q: expected error, got nil", dns)
 			continue
@@ -137,9 +137,30 @@ func TestApplyEgressPolicyInvalidDNSServer(t *testing.T) {
 // passes validation (subsequent iptables call will fail in test environment
 // but must NOT produce the IP-validation error).
 func TestApplyEgressPolicyValidIPPassesValidation(t *testing.T) {
-	err := applyEgressPolicy("vr-abc123def456", "br-abc123def456", "172.17.0.1", nil)
+	// As root the rules really get installed; do not leave them on the host.
+	t.Cleanup(func() { removeEgressPolicy("vr-abc123def456", "br-abc123def456") })
+	err := applyEgressPolicy("vr-abc123def456", "br-abc123def456", "172.17.0.1", nil, false)
 	if err != nil && strings.Contains(err.Error(), "invalid DNS server IP") {
 		t.Errorf("valid gateway IP rejected: %v", err)
+	}
+}
+
+func TestParseResolvNameservers(t *testing.T) {
+	text := "# generated\nnameserver 127.0.0.53\nnameserver 10.0.0.2\nnameserver 10.0.0.2\nnameserver 2001:db8::1\noptions edns0\n"
+	got := upstreamResolvers(parseResolvNameservers(text))
+	if len(got) != 1 || got[0] != "10.0.0.2" {
+		t.Fatalf("got %v", got)
+	}
+	if got := upstreamResolvers(parseResolvNameservers("nameserver 127.0.0.53\n")); len(got) != 0 {
+		t.Fatalf("loopback stub should be skipped, got %v", got)
+	}
+}
+
+func TestDNSAllowList(t *testing.T) {
+	got := dedupIPv4([]string{"172.17.0.1", "127.0.0.11", "10.0.0.2", "10.0.0.2", "not-an-ip", "2001:db8::1"})
+	want := []string{"172.17.0.1", "127.0.0.11", "10.0.0.2"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %v", got)
 	}
 }
 

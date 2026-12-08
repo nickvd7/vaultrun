@@ -20,10 +20,12 @@ import (
 	"github.com/nickvd7/vaultrun/internal/config"
 	"github.com/nickvd7/vaultrun/internal/cost"
 	dockerpkg "github.com/nickvd7/vaultrun/internal/docker"
+	"github.com/nickvd7/vaultrun/internal/evidence"
 	"github.com/nickvd7/vaultrun/internal/jobqueue"
 	"github.com/nickvd7/vaultrun/internal/metrics"
 	"github.com/nickvd7/vaultrun/internal/missions"
 	"github.com/nickvd7/vaultrun/internal/policy"
+	"github.com/nickvd7/vaultrun/internal/quota"
 	"github.com/nickvd7/vaultrun/internal/replay"
 	"github.com/nickvd7/vaultrun/internal/runner"
 	"github.com/nickvd7/vaultrun/internal/secrets"
@@ -59,6 +61,7 @@ func newRouter(
 	r.Use(gin.Logger())
 	r.Use(middleware.ServerErrorLog())
 	r.Use(metrics.HTTPMiddleware())
+	r.Use(middleware.BodyLimit(cfg.Workspace.MaxFileMB<<20 + 1<<20))
 
 	// Do not trust X-Forwarded-For from arbitrary proxies; prevents rate-limit
 	// bypass via IP spoofing. Operators behind a known proxy should configure
@@ -97,6 +100,24 @@ func newRouter(
 	})
 
 	hub := handlers.NewHub(db, docker, ws, rnr, al, cfg, pol, queue, sec, pool, artStore)
+	if x := newXFSQuota(cfg, db, docker); x != nil {
+		hub.SetXFSQuota(x)
+	}
+	if cfg.Workspace.MaxWorkspaceMB > 0 {
+		// Stateless: the watcher started in main pauses, this one admits runs.
+		hub.SetQuota(&quota.Enforcer{DB: db, Docker: docker, WS: ws, Audit: al, MaxBytes: cfg.Workspace.MaxWorkspaceMB << 20})
+	}
+	if key := cfg.Observability.EvidenceSigningKey; key != "" {
+		// main.go already refused to start on an unusable key.
+		if signer, err := evidence.ParseSigningKey(key); err == nil {
+			hub.SetEvidenceSigner(signer)
+		}
+		if url := cfg.Observability.EvidenceTSAURL; url != "" {
+			if roots, err := evidence.LoadCertPool(cfg.Observability.EvidenceTSACAFile); err == nil {
+				hub.SetEvidenceTSA(url, roots)
+			}
+		}
+	}
 
 	health := handlers.NewHealthHandler(hub)
 	// Health endpoint is unauthenticated (needed by load-balancer probes) but
@@ -158,10 +179,16 @@ func newRouter(
 	// ── SSO / auth routes (enterprise, no API key required) ─────────────────
 	if ent.registerAuthRoutes != nil {
 		ent.registerAuthRoutes(r)
+	} else {
+		// Community has no SSO. The dashboard asks anyway; 404 shows up as a
+		// failed request in the browser console. "Neither" is the quiet answer.
+		r.GET("/auth/providers", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{"oidc": false, "saml": false})
+		})
 	}
 
 	api := r.Group("/api/v1")
-	authMW := middleware.APIKeyAuth(db, cfg.Auth.MasterKey, nil)
+	authMW := middleware.APIKeyAuth(db, cfg.Auth.MasterKey, ent.sessions)
 
 	// Per-actor rate limit (after auth, so we know the actor identity).
 	actorLimit := cfg.ActorRateLimitPerMin()
@@ -230,6 +257,11 @@ func newRouter(
 	authGroup.GET("/sessions/:id", sessH.Get)
 	authGroup.DELETE("/sessions/:id", sessH.Delete)
 	authGroup.PATCH("/sessions/:id/labels", sessH.UpdateLabels)
+
+	evH := handlers.NewEvidenceHandler(hub)
+	authGroup.GET("/sessions/:id/evidence", evH.Export)
+	authGroup.GET("/evidence/public-key", evH.PublicKey)
+	authGroup.GET("/info", health.Info)
 
 	filesH := handlers.NewFileHandler(hub)
 	authGroup.POST("/sessions/:id/files", filesH.Upload)
@@ -367,4 +399,17 @@ func newRouter(
 	})
 
 	return r
+}
+
+// newXFSQuota returns the hard workspace quota when WORKSPACE_QUOTA=xfs (main
+// has verified the filesystem at startup), or nil.
+func newXFSQuota(cfg *config.Config, db *sqlx.DB, docker *dockerpkg.Client) *quota.XFS {
+	if cfg.Workspace.Quota != "xfs" || cfg.Workspace.MaxWorkspaceMB <= 0 {
+		return nil
+	}
+	host := cfg.Workspace.DockerHostBaseDir
+	if host == "" {
+		host = cfg.Workspace.BaseDir
+	}
+	return &quota.XFS{Docker: docker, NextID: quota.DBProjectIDs(db), HostBaseDir: host, MaxBytes: cfg.Workspace.MaxWorkspaceMB << 20, Image: cfg.Docker.DefaultImage}
 }

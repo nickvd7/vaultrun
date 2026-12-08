@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,21 +28,41 @@ import (
 	"github.com/nickvd7/vaultrun/internal/cost"
 	dbpkg "github.com/nickvd7/vaultrun/internal/db"
 	dockerpkg "github.com/nickvd7/vaultrun/internal/docker"
+	"github.com/nickvd7/vaultrun/internal/dockerguard"
+	"github.com/nickvd7/vaultrun/internal/evidence"
 	"github.com/nickvd7/vaultrun/internal/jobqueue"
 	"github.com/nickvd7/vaultrun/internal/metrics"
 	"github.com/nickvd7/vaultrun/internal/missions"
 	"github.com/nickvd7/vaultrun/internal/policy"
+	"github.com/nickvd7/vaultrun/internal/quota"
 	"github.com/nickvd7/vaultrun/internal/replay"
 	"github.com/nickvd7/vaultrun/internal/runner"
 	"github.com/nickvd7/vaultrun/internal/secrets"
 	"github.com/nickvd7/vaultrun/internal/siemexport"
+	"github.com/nickvd7/vaultrun/internal/supervise"
 	"github.com/nickvd7/vaultrun/internal/templates"
 	"github.com/nickvd7/vaultrun/internal/version"
 	"github.com/nickvd7/vaultrun/internal/warmpool"
 	"github.com/nickvd7/vaultrun/internal/workspace"
+	"github.com/nickvd7/vaultrun/internal/xfsquota"
 )
 
 func main() {
+	// Installed into every sandbox as /.vaultrun/vr-exec, this binary runs
+	// commands there under a timeout it enforces (see internal/supervise).
+	if filepath.Base(os.Args[0]) == supervise.Name {
+		// The same binary sets XFS workspace quotas from a privileged
+		// one-shot container (WORKSPACE_QUOTA=xfs).
+		if len(os.Args) > 1 && os.Args[1] == "xfs-quota" {
+			os.Exit(xfsquota.Main(os.Args[2:]))
+		}
+		os.Exit(supervise.Main(os.Args[1:]))
+	}
+	// The Docker guard: the only process with the Docker socket (see
+	// internal/dockerguard and the docker-guard service in compose).
+	if len(os.Args) > 1 && os.Args[1] == "docker-guard" {
+		os.Exit(dockerguard.Main(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version" || os.Args[1] == "version") {
 		fmt.Println("vaultrun-api", version.String())
 		return
@@ -135,6 +156,34 @@ func main() {
 		slog.Error("create docker client", "err", err)
 		os.Exit(1)
 	}
+	// The API binary is static, so it can be the run supervisor in any image.
+	if exe, err := os.Executable(); err == nil {
+		docker.SetSupervisorBinary(exe)
+	} else {
+		slog.Warn("cannot locate the API binary; run timeouts will not stop commands", "err", err)
+	}
+
+	// WORKSPACE_QUOTA=xfs must work before the API accepts sessions: a
+	// configured hard limit that silently does not apply is worse than none.
+	switch cfg.Workspace.Quota {
+	case "":
+	case "xfs":
+		if cfg.Workspace.MaxWorkspaceMB <= 0 {
+			slog.Error("WORKSPACE_QUOTA=xfs needs MAX_WORKSPACE_MB > 0")
+			os.Exit(1)
+		}
+		qctx, qcancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		err := newXFSQuota(cfg, db, docker).Check(qctx)
+		qcancel()
+		if err != nil {
+			slog.Error("workspace quota unavailable — refusing to start", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("workspace hard quota enabled", "backend", "xfs", "max_mb", cfg.Workspace.MaxWorkspaceMB)
+	default:
+		slog.Error("WORKSPACE_QUOTA must be empty or xfs", "value", cfg.Workspace.Quota)
+		os.Exit(1)
+	}
 	// Verify the Docker daemon is reachable before accepting traffic. A
 	// misconfigured DOCKER_HOST causes every session creation to fail; better to
 	// surface it at startup.
@@ -147,6 +196,28 @@ func main() {
 	}
 	pingCancel()
 	slog.Info("docker daemon reachable", "host", cfg.Docker.Host)
+	guarded := docker.Guarded(context.Background())
+	if guarded {
+		slog.Info("docker access goes through the VaultRun docker guard: the API cannot start privileged containers or mount host paths")
+	} else {
+		slog.Warn("the API talks to the Docker daemon directly, which amounts to root on the host; " +
+			"run it behind the docker guard (the docker-guard service in deployments/docker-compose.yml)")
+	}
+
+	// A DOCKER_RUNTIME the daemon does not know would fail every session (and
+	// silently falling back to runc would drop the isolation the operator asked
+	// for), so refuse to start instead.
+	rtCtx, rtCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := docker.CheckRuntime(rtCtx); err != nil {
+		slog.Error("DOCKER_RUNTIME is not usable — register it in the daemon's daemon.json or unset it",
+			"runtime", docker.Runtime(), "err", err)
+		rtCancel()
+		os.Exit(1)
+	}
+	rtCancel()
+	if err := docker.GPUSupported(); err != nil && cfg.Docker.GPUDevices != "" {
+		slog.Warn("DOCKER_GPU_DEVICES is set but sessions with gpu_enabled will be rejected", "err", err)
+	}
 
 	// allowed_hosts needs host iptables. Inside a container the API's own
 	// iptables would act on the wrong network namespace, so compose provides a
@@ -161,6 +232,11 @@ func main() {
 	}
 
 	ws := workspace.New(cfg.Workspace.BaseDir)
+	if guarded {
+		// The base directory belongs to root; the guard creates and removes
+		// session directories.
+		ws.SetDirOps(docker)
+	}
 
 	// Ensure base workspace dir exists (0o700 = owner-only; no group/world read)
 	if err := os.MkdirAll(cfg.Workspace.BaseDir, 0o700); err != nil {
@@ -169,7 +245,11 @@ func main() {
 	}
 	// Verify the workspace directory is actually writable. A read-only mount or
 	// wrong ownership would cause silent failures at session creation time.
-	probeFile := fmt.Sprintf("%s/.vaultrun-startup-probe", cfg.Workspace.BaseDir)
+	probeDir := cfg.Workspace.BaseDir
+	if guarded {
+		probeDir = filepath.Join(cfg.Workspace.BaseDir, "artifacts")
+	}
+	probeFile := filepath.Join(probeDir, ".vaultrun-startup-probe")
 	if err := os.WriteFile(probeFile, []byte("ok"), 0o600); err != nil {
 		slog.Error("workspace base dir is not writable — check WORKSPACE_BASE_DIR permissions",
 			"dir", cfg.Workspace.BaseDir, "err", err)
@@ -178,9 +258,35 @@ func main() {
 	_ = os.Remove(probeFile)
 
 	al := audit.New(db, cfg.Observability.AuditHMACKey)
+	al.SetPreviousKeys(cfg.Observability.AuditHMACPreviousKeys)
+	if err := al.AdoptRotatedHead(context.Background()); err != nil {
+		slog.Error("audit: could not re-sign the chain head after a key rotation", "err", err)
+	}
+	if n := len(cfg.Observability.AuditHMACPreviousKeys); n > 0 {
+		slog.Info("audit signatures also verify with previous keys", "count", n)
+	}
+
+	if key := cfg.Observability.EvidenceSigningKey; key != "" {
+		signer, err := evidence.ParseSigningKey(key)
+		if err != nil {
+			slog.Error("EVIDENCE_SIGNING_KEY is not usable", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("evidence packs enabled", "key_id", signer.KeyID())
+		if url := cfg.Observability.EvidenceTSAURL; url != "" {
+			if _, err := evidence.LoadCertPool(cfg.Observability.EvidenceTSACAFile); err != nil {
+				slog.Error("EVIDENCE_TSA_CA_FILE is not usable", "err", err)
+				os.Exit(1)
+			}
+			slog.Info("evidence packs are timestamped", "tsa", url)
+		}
+	} else {
+		slog.Warn("evidence export disabled: set EVIDENCE_SIGNING_KEY to sign session evidence packs")
+	}
 
 	// Cost tracker for resource usage and billing (uses same key as audit HMAC).
 	costTracker := cost.New(db, []byte(cfg.Observability.AuditHMACKey))
+	costTracker.SetPreviousKeys(cfg.Observability.AuditHMACPreviousKeys)
 
 	// Session templates manager — marketplace and template-based session creation.
 	templatesManager := templates.New(db)
@@ -238,6 +344,7 @@ func main() {
 
 	// Replay manager for session checkpoints (uses same key as audit HMAC).
 	replayMgr := replay.New(db, ws, []byte(cfg.Observability.AuditHMACKey))
+	replayMgr.SetPreviousKeys(cfg.Observability.AuditHMACPreviousKeys)
 
 	// Configure automatic checkpoint creation after command execution.
 	// Only fires for sessions with replay_enabled = true.
@@ -299,6 +406,9 @@ func main() {
 			"size", cfg.Docker.WarmPoolSize)
 		pool = warmpool.New(docker, cfg.Docker.WarmPoolImage,
 			cfg.Docker.WarmPoolSize, cfg.Workspace.BaseDir)
+		if guarded {
+			pool.SetDirOps(docker)
+		}
 		pool.Start(poolCtx)
 	}
 
@@ -355,6 +465,14 @@ func main() {
 	go cleanup.Start(cleanupCtx, db, docker, al, ws, 5*time.Minute, idleFor, cfg.Observability.AuditLogRetentionDays)
 	go costTracker.StartAccrual(cleanupCtx, time.Minute)
 	go al.WatchIntegrity(cleanupCtx, 5*time.Minute)
+	if cfg.Workspace.MaxWorkspaceMB > 0 {
+		// Sandboxes write to their workspace on the host's disk directly;
+		// pause the ones that grow past MAX_WORKSPACE_MB.
+		q := &quota.Enforcer{DB: db, Docker: docker, WS: ws, Audit: al, MaxBytes: cfg.Workspace.MaxWorkspaceMB << 20}
+		go q.Run(cleanupCtx, 5*time.Second)
+	} else {
+		slog.Warn("MAX_WORKSPACE_MB is 0: a sandbox can fill the host's disk — set a cap per session")
+	}
 
 	// SIEM audit export — optional; only active when AUDIT_EXPORT_URL is set.
 	if siemExp := siemexport.New(db); siemExp != nil {

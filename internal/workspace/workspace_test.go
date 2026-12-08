@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -103,7 +104,7 @@ func TestSafePathNormalization(t *testing.T) {
 	m.Create(id)
 
 	cases := []struct {
-		input    string
+		input      string
 		wantSuffix string
 	}{
 		{"foo.txt", "/foo.txt"},
@@ -199,6 +200,22 @@ func TestSymlinkEscapePrevention(t *testing.T) {
 	if exists {
 		t.Error("Exists must not report host path via escaping symlink")
 	}
+	if !m.IsSymlink(id, "escape-link") {
+		t.Error("IsSymlink must report an escaping symlink so the file list can mark it")
+	}
+	real := filepath.Join(sp, "real.txt")
+	if err := os.WriteFile(real, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.txt", filepath.Join(sp, "inner-link")); err != nil {
+		t.Fatal(err)
+	}
+	if !m.IsSymlink(id, "/inner-link") {
+		t.Error("IsSymlink must report a symlink whose target stays in the workspace")
+	}
+	if m.IsSymlink(id, "real.txt") {
+		t.Error("IsSymlink must not report a regular file")
+	}
 	exists, err = m.Exists(id, "missing.txt")
 	if err != nil || exists {
 		t.Fatalf("missing file: exists=%v err=%v", exists, err)
@@ -231,5 +248,181 @@ func TestCreateUsesPrivateDirsForOwnUser(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o700 {
 		t.Errorf("session dir mode = %o, want 700", info.Mode().Perm())
+	}
+}
+
+func TestOpenFileRejectsDirectory(t *testing.T) {
+	m, _ := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+	if err := os.MkdirAll(filepath.Join(m.SessionPath(id), "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.OpenFile(id, "sub"); !errors.Is(err, workspace.ErrIsDirectory) {
+		t.Fatalf("OpenFile(dir) err = %v, want ErrIsDirectory", err)
+	}
+}
+
+func TestRemoveDoesNotFollowSymlinkedDirectory(t *testing.T) {
+	m, base := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(outside, "victim.txt")
+	if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sp := m.SessionPath(id)
+	if err := os.Symlink(outside, filepath.Join(sp, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Remove(id, "linkdir/victim.txt"); err == nil {
+		t.Fatal("Remove through a symlinked directory must fail")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("file outside the workspace was removed: %v", err)
+	}
+
+	inside := filepath.Join(sp, "a.txt")
+	os.WriteFile(inside, []byte("x"), 0o644)
+	if err := m.Remove(id, "a.txt"); err != nil {
+		t.Fatalf("Remove inside: %v", err)
+	}
+	if _, err := os.Stat(inside); !os.IsNotExist(err) {
+		t.Fatalf("file still present: %v", err)
+	}
+	if err := m.Remove(id, "/"); err == nil {
+		t.Fatal("removing the workspace root must fail")
+	}
+}
+
+func TestWriteFileKeepsLegacyWorldWritableSessionMode(t *testing.T) {
+	m, _ := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+	root := m.SessionPath(id)
+	if err := os.Chmod(root, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.WriteFile(id, "a/b/c.txt", strings.NewReader("x"), 1024); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	for _, p := range []string{root, filepath.Join(root, "a"), filepath.Join(root, "a", "b")} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o777 {
+			t.Errorf("%s mode = %o, want 777", p, got)
+		}
+	}
+}
+
+func TestWriteFileKeepsPrivateSessionMode(t *testing.T) {
+	m, _ := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+	root := m.SessionPath(id)
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.WriteFile(id, "a/c.txt", strings.NewReader("x"), 1024); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	info, _ := os.Stat(filepath.Join(root, "a"))
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Errorf("subdir mode = %o, want 700", got)
+	}
+}
+
+// The sandbox controls its workspace and can swap a directory for a symlink
+// between the API's check and its open. With an absolute symlink to a
+// directory outside the workspace, a checked-then-opened read would return a
+// file from there (in production: the API's own /proc/self/environ).
+func TestOpenFileSurvivesSymlinkSwapRace(t *testing.T) {
+	m, base := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+	sp := m.SessionPath(id)
+
+	outside := filepath.Join(base, "outside")
+	os.MkdirAll(outside, 0o755)
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("TOP-SECRET"), 0o644)
+	os.MkdirAll(filepath.Join(sp, "d"), 0o755)
+	os.WriteFile(filepath.Join(sp, "d", "secret"), []byte("decoy"), 0o644)
+	os.MkdirAll(filepath.Join(sp, "real"), 0o755)
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			os.Rename(filepath.Join(sp, "d"), filepath.Join(sp, "real", "d"))
+			os.Symlink(outside, filepath.Join(sp, "d"))
+			os.Remove(filepath.Join(sp, "d"))
+			os.Rename(filepath.Join(sp, "real", "d"), filepath.Join(sp, "d"))
+		}
+	}()
+	defer func() { close(stop); <-done }()
+
+	for i := 0; i < 20000; i++ {
+		f, err := m.OpenFile(id, "d/secret")
+		if err != nil {
+			continue
+		}
+		b, _ := io.ReadAll(f)
+		f.Close()
+		if string(b) == "TOP-SECRET" {
+			t.Fatalf("read a file outside the workspace through a swapped symlink (attempt %d)", i)
+		}
+	}
+}
+
+// Restoring must not write through a symlink the sandbox put where the
+// archive has a directory.
+func TestRestoreSnapshotDoesNotWriteThroughSymlinks(t *testing.T) {
+	m, base := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+	sp := m.SessionPath(id)
+	os.MkdirAll(filepath.Join(sp, "x"), 0o755)
+	os.WriteFile(filepath.Join(sp, "x", "f"), []byte("payload"), 0o644)
+	archive, _, err := m.CreateSnapshot(id, uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	victim := filepath.Join(base, "victim")
+	os.MkdirAll(victim, 0o755)
+	os.RemoveAll(filepath.Join(sp, "x"))
+	if err := os.Symlink(victim, filepath.Join(sp, "x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RestoreSnapshot(id, archive); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(victim, "f")); err == nil {
+		t.Fatal("restore wrote a file outside the workspace through a symlink")
+	}
+	got, err := os.ReadFile(filepath.Join(sp, "x", "f"))
+	if err != nil {
+		t.Fatalf("file not restored inside the workspace: %v", err)
+	}
+	if string(got) != "payload" {
+		t.Fatalf("restored content = %q, want payload", got)
+	}
+	info, err := os.Lstat(filepath.Join(sp, "x"))
+	if err != nil || !info.IsDir() {
+		t.Fatalf("x should be a directory inside the workspace, err=%v info=%v", err, info)
 	}
 }

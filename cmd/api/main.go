@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -156,8 +157,22 @@ func main() {
 		slog.Error("create docker client", "err", err)
 		os.Exit(1)
 	}
-	// The API binary is static, so it can be the run supervisor in any image.
-	if exe, err := os.Executable(); err == nil {
+	// The supervisor runs inside the Linux sandbox. A Linux API binary is
+	// static, so it can be the supervisor in any image. An API built for
+	// another OS (run natively on macOS, say) cannot: installing it would make
+	// every command fail with "exec format error". VR_EXEC_BINARY names a
+	// static Linux build of cmd/vr-exec to use instead.
+	if path := os.Getenv("VR_EXEC_BINARY"); path != "" {
+		if _, err := os.Stat(path); err != nil {
+			slog.Error("VR_EXEC_BINARY is not readable", "path", path, "err", err)
+			os.Exit(1)
+		}
+		docker.SetSupervisorBinary(path)
+	} else if runtime.GOOS != "linux" {
+		slog.Warn("the API is not a Linux binary, so it cannot be the run supervisor in sandboxes; "+
+			"run timeouts will not stop commands (set VR_EXEC_BINARY to a static Linux build of cmd/vr-exec)",
+			"goos", runtime.GOOS)
+	} else if exe, err := os.Executable(); err == nil {
 		docker.SetSupervisorBinary(exe)
 	} else {
 		slog.Warn("cannot locate the API binary; run timeouts will not stop commands", "err", err)

@@ -36,7 +36,10 @@ type declareStepRequest struct {
 // The agent names the step it is about to take. The step policy sees the
 // case history and allows or denies it; both outcomes are stored and written
 // to the audit chain. A denied step answers 403 with the reason, so the agent
-// must not carry it out.
+// must not carry it out. A step that waits for a person's approval also
+// answers 403 ("allowed": false), with "approval_required": true, and is
+// audited as step.approval_required: a client that does not know approvals
+// still does not act on it.
 func (sh *StepsHandler) Declare(c *gin.Context) {
 	sessionID, ok := parseUUID(c, "id")
 	if !ok {
@@ -77,7 +80,10 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 
 	rec := res.Record
 	action := models.ActionStepAllowed
-	if !rec.Allowed {
+	switch {
+	case rec.ApprovalRequired:
+		action = models.ActionStepApprovalRequired
+	case !rec.Allowed:
 		action = models.ActionStepDenied
 	}
 	meta := models.JSONB{
@@ -101,12 +107,13 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 		status = http.StatusForbidden
 	}
 	body := gin.H{
-		"allowed": rec.Allowed,
-		"step":    rec,
-		"case_id": rec.CaseID,
-		"history": res.History,
-		"reason":  rec.Reason,
-		"details": rec.Details,
+		"allowed":           rec.Allowed,
+		"approval_required": rec.ApprovalRequired,
+		"step":              rec,
+		"case_id":           rec.CaseID,
+		"history":           res.History,
+		"reason":            rec.Reason,
+		"details":           rec.Details,
 	}
 	c.JSON(status, body)
 }

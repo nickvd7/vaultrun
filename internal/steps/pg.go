@@ -9,7 +9,7 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// PGRepo is the Postgres Repo (table session_steps, migration 025).
+// PGRepo is the Postgres Repo (table session_steps, migrations 025 and 026).
 type PGRepo struct {
 	db *sqlx.DB
 }
@@ -63,10 +63,10 @@ func (r *PGRepo) Declare(ctx context.Context, sessionID uuid.UUID, caseID string
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO session_steps
-			(id, session_id, case_id, seq, activity, args, allowed, reason, details, actor, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			(id, session_id, case_id, seq, activity, args, allowed, approval_required, reason, details, actor, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 		rec.ID, sessionID, caseID, rec.Seq, rec.Activity, []byte(rec.Args),
-		rec.Allowed, rec.Reason, details, rec.Actor, rec.CreatedAt); err != nil {
+		rec.Allowed, rec.ApprovalRequired, rec.Reason, details, rec.Actor, rec.CreatedAt); err != nil {
 		return nil, nil, fmt.Errorf("insert step: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -82,7 +82,7 @@ func (r *PGRepo) Declare(ctx context.Context, sessionID uuid.UUID, caseID string
 func (r *PGRepo) List(ctx context.Context, sessionID uuid.UUID, caseID string, limit int) ([]Record, error) {
 	out := []Record{}
 	// details is NULL for most steps; COALESCE because json.RawMessage cannot scan NULL.
-	q := `SELECT id, session_id, case_id, seq, activity, args, allowed, reason,
+	q := `SELECT id, session_id, case_id, seq, activity, args, allowed, approval_required, reason,
 	             COALESCE(details, 'null'::jsonb) AS details, actor, created_at
 	      FROM session_steps WHERE session_id = $1`
 	args := []any{sessionID}

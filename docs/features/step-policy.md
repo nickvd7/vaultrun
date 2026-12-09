@@ -80,11 +80,28 @@ The endpoint answers `2xx` with:
 
 `reason` (max 500 characters kept) and `details` (any JSON) are returned to the agent unchanged.
 
+### Approval by a person
+
+Between "allowed" and "denied" a policy can say a step may happen, but only
+after a person approved it:
+
+```json
+{"allowed": false, "approval_required": true, "reason": "Waiting for approval #4 by a person", "details": {"approval": {"id": 4, "status": "pending"}}}
+```
+
+VaultRun stores the declaration with `approval_required: true`, keeps it out of
+the case history, audits it as `step.approval_required` and answers the agent
+`403` with `"approval_required": true`. The status stays `403` on purpose: a
+client that does not know approvals still reads "not allowed" and does not
+act. Once the person approved (in the policy service, not in VaultRun), the
+agent declares the same step again and the policy answers `"allowed": true`.
+`approval_required` is ignored when `allowed` is `true`.
+
 ## API
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| `POST` | `/api/v1/sessions/:id/steps` | executor | Declare a step. `200` allowed, `403` denied, `409` session stopped. |
+| `POST` | `/api/v1/sessions/:id/steps` | executor | Declare a step. `200` allowed, `403` denied or waiting for approval (`approval_required: true`), `409` session stopped. |
 | `GET` | `/api/v1/sessions/:id/steps?case_id=&limit=` | viewer | List declarations, denials included. |
 
 Request: `{"activity": "pay out", "case_id": "claim-42", "args": {"amount": 1200}}`. `case_id` defaults to the session id. Limits: activity and case_id 200 characters, args 16 KB, 1000 steps per case. NUL characters (U+0000) are refused with `400`, so every accepted attempt can be stored and audited. A policy reason is cut to 500 bytes on a character boundary.
@@ -94,6 +111,7 @@ Response:
 ```json
 {
   "allowed": false,
+  "approval_required": false,
   "reason": "pay out needs approval first",
   "details": {"allowedNext": ["approve payout"]},
   "case_id": "claim-42",
@@ -104,12 +122,12 @@ Response:
 
 ## MCP
 
-- `declare_step` — `session_id`, `activity`, optional `case_id`, `args_json`. A denial comes back as an error result starting with `DENIED`.
+- `declare_step` — `session_id`, `activity`, optional `case_id`, `args_json`. A denial comes back as an error result starting with `DENIED`, a step waiting for approval as one starting with `AWAITING APPROVAL`.
 - `list_steps` — `session_id`, optional `case_id`.
 
 ## Audit
 
-Each decision is one audit entry, `step.allowed` or `step.denied`, with `step_id`, `case_id`, `seq`, `activity` and (on denial) `reason` in its metadata. The entries are part of the HMAC hash chain, so the sequence of steps per case can be exported and checked afterwards (for example as an event log for conformance checking).
+Each decision is one audit entry, `step.allowed`, `step.denied` or `step.approval_required`, with `step_id`, `case_id`, `seq`, `activity` and (on denial) `reason` in its metadata. The entries are part of the HMAC hash chain, so the sequence of steps per case can be exported and checked afterwards (for example as an event log for conformance checking).
 
 ## Limits
 
@@ -122,4 +140,4 @@ Each decision is one audit entry, `step.allowed` or `step.denied`, with `step_id
 - `internal/steps/` — service, Postgres repo
 - `cmd/api/handlers/steps.go` — API
 - `sdk/mcp/steps.go` — MCP tools
-- `migrations/025_session_steps.*.sql`
+- `migrations/025_session_steps.*.sql`, `migrations/026_step_approval_required.*.sql`

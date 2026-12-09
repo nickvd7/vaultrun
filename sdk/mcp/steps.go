@@ -19,6 +19,8 @@ func stepsToolDefinitions() []mcpTool {
 				"'pay out') BEFORE doing it. VaultRun asks the step policy whether this step may " +
 				"happen now in this case and records the decision in the audit chain. If the result " +
 				"is DENIED you must not carry out the step; details may list the allowed next steps. " +
+				"If it is AWAITING APPROVAL a person must approve the step first: do not carry it out " +
+				"now; declare the same step again later. " +
 				"Calls POST /api/v1/sessions/:id/steps.",
 			InputSchema: inputSchema{
 				Type: "object",
@@ -96,6 +98,13 @@ func (s *server) toolDeclareStep(ctx context.Context, args map[string]string) (m
 		return mcpToolResult{}, fmt.Errorf("API error %d", resp.StatusCode)
 	}
 	pretty, _ := json.MarshalIndent(result, "", "  ")
+	if pending, _ := result["approval_required"].(bool); pending && !allowed {
+		reason, _ := result["reason"].(string)
+		r := textResult(fmt.Sprintf("declare_step: AWAITING APPROVAL — do not perform %q yet; a person must approve it. "+
+			"Declare the same step again once it is approved. Reason: %s\n%s", activity, reason, pretty))
+		r.IsError = true
+		return r, nil
+	}
 	if !allowed {
 		reason, _ := result["reason"].(string)
 		r := textResult(fmt.Sprintf("declare_step: DENIED — do not perform %q. Reason: %s\n%s", activity, reason, pretty))

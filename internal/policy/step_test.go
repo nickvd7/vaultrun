@@ -343,3 +343,31 @@ func TestWebhookIgnoresAnswerSignatureUnlessAsked(t *testing.T) {
 		t.Fatal("VerifyResponse without a secret must be refused")
 	}
 }
+
+func TestWebhookApprovalRequiredIsNotAllowed(t *testing.T) {
+	cases := map[string]struct {
+		body         string
+		wantAllowed  bool
+		wantApproval bool
+		wantReason   string
+	}{
+		"pending":          {`{"allowed": false, "approval_required": true, "reason": "needs approval #4"}`, false, true, "needs approval #4"},
+		"pending default":  {`{"allowed": false, "approval_required": true}`, false, true, "waiting for approval by a person"},
+		"allowed ignores":  {`{"allowed": true, "approval_required": true}`, true, false, ""},
+		"plain deny":       {`{"allowed": false, "reason": "no"}`, false, false, "no"},
+		"not a bool: deny": {`{"allowed": false, "approval_required": "yes"}`, false, false, "step policy: invalid decision"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			h, _ := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+			d := h.EvalStep(context.Background(), stepInput())
+			if d.Allowed != tc.wantAllowed || d.ApprovalRequired != tc.wantApproval || d.Reason != tc.wantReason {
+				t.Fatalf("decision %+v, want allowed=%v approval=%v reason=%q", d, tc.wantAllowed, tc.wantApproval, tc.wantReason)
+			}
+		})
+	}
+}

@@ -371,3 +371,30 @@ func TestWebhookApprovalRequiredIsNotAllowed(t *testing.T) {
 		})
 	}
 }
+
+func TestApprovalFromDetails(t *testing.T) {
+	a := policy.ApprovalFromDetails(json.RawMessage(`{"status":"allowed","approval":{"id":7,"status":"approved",
+		"by":"controller@example.com","at":"2026-12-09T10:00:00+00:00","note":"checked","requestedBy":"agent","extra":1}}`))
+	if a == nil || a.ID != 7 || a.Status != "approved" || a.By != "controller@example.com" || a.Note != "checked" {
+		t.Fatalf("approved: %+v", a)
+	}
+	m := a.Meta()
+	if len(m) != 5 || m["at"] != "2026-12-09T10:00:00+00:00" {
+		t.Fatalf("meta: %v", m)
+	}
+	p := policy.ApprovalFromDetails(json.RawMessage(`{"approval":{"id":8,"status":"pending","expiresAt":"2026-12-10T10:00:00+00:00"}}`))
+	if p == nil || p.ExpiresAt != "2026-12-10T10:00:00+00:00" || len(p.Meta()) != 3 {
+		t.Fatalf("pending: %+v", p)
+	}
+	for _, bad := range []string{``, `null`, `{}`, `{"approval":null}`, `{"approval":{"id":0,"status":"approved"}}`,
+		`{"approval":{"id":3,"status":"maybe"}}`, `{"approval":{"id":"x","status":"approved"}}`, `[1]`} {
+		if got := policy.ApprovalFromDetails(json.RawMessage(bad)); got != nil {
+			t.Errorf("%s: want nil, got %+v", bad, got)
+		}
+	}
+	long := policy.ApprovalFromDetails(json.RawMessage(`{"approval":{"id":1,"status":"rejected","by":5,"note":"` +
+		strings.Repeat("é", 400) + `"}}`))
+	if long == nil || long.By != "" || len(long.Note) > 500 || !utf8.ValidString(long.Note) {
+		t.Fatalf("clipped: %d %q", len(long.Note), long.By)
+	}
+}

@@ -127,7 +127,7 @@ Response:
 
 ## Audit
 
-Each decision is one audit entry, `step.allowed`, `step.denied` or `step.approval_required`, with `step_id`, `case_id`, `seq`, `activity` and (on denial) `reason` in its metadata. The entries are part of the HMAC hash chain, so the sequence of steps per case can be exported and checked afterwards (for example as an event log for conformance checking).
+Each decision is one audit entry, `step.allowed`, `step.denied` or `step.approval_required`, with `step_id`, `case_id`, `seq`, `activity` and (on denial) `reason` in its metadata. When the policy reports a person's decision in `details.approval` (`id`, `status` `pending`/`approved`/`rejected`, and optionally `by`, `at`, `note`, `expiresAt`), the entry also carries it as `approval` in its metadata: who approved or rejected the step, when and why. Only those fields are taken, cut to a fixed length. Because the entry is signed, the decision is in the evidence pack, and anyone with the pack can check who approved a step without asking the policy service. The entries are part of the HMAC hash chain, so the sequence of steps per case can be exported and checked afterwards (for example as an event log for conformance checking).
 
 ## Limits
 

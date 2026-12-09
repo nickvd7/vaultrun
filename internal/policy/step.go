@@ -279,3 +279,87 @@ func isTimeout(err error) bool {
 	var t interface{ Timeout() bool }
 	return errors.As(err, &t) && t.Timeout()
 }
+
+// Approval is a person's decision on a step, as the policy reports it in
+// Details["approval"]: which approval, its status, who decided, when and why.
+type Approval struct {
+	ID        int64  `json:"id"`
+	Status    string `json:"status"`
+	By        string `json:"by,omitempty"`
+	At        string `json:"at,omitempty"`
+	Note      string `json:"note,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
+// approvalStatuses are the statuses ApprovalFromDetails accepts.
+var approvalStatuses = map[string]bool{"pending": true, "approved": true, "rejected": true}
+
+// ApprovalFromDetails reads the approval a policy reported in a decision's
+// Details, so it can go into the signed audit chain (and so the evidence
+// pack): an approved step then carries who approved it, when and with what
+// note. Anything else in Details is left out. It returns nil when there is no
+// approval or it is malformed; strings are cut to sane lengths.
+func ApprovalFromDetails(details json.RawMessage) *Approval {
+	if len(details) == 0 {
+		return nil
+	}
+	var d struct {
+		Approval *struct {
+			ID           json.Number `json:"id"`
+			Status       string      `json:"status"`
+			By           any         `json:"by"`
+			At           any         `json:"at"`
+			Note         any         `json:"note"`
+			ExpiresAt    any         `json:"expiresAt"`
+			ExpiresAtAlt any         `json:"expires_at"`
+		} `json:"approval"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(details))
+	dec.UseNumber()
+	if dec.Decode(&d) != nil || d.Approval == nil {
+		return nil
+	}
+	id, err := d.Approval.ID.Int64()
+	if err != nil || id <= 0 || !approvalStatuses[d.Approval.Status] {
+		return nil
+	}
+	str := func(v any, max int) string {
+		s, _ := v.(string)
+		return clip(s, max)
+	}
+	a := &Approval{
+		ID:     id,
+		Status: d.Approval.Status,
+		By:     str(d.Approval.By, 200),
+		At:     str(d.Approval.At, 64),
+		Note:   str(d.Approval.Note, 500),
+	}
+	a.ExpiresAt = str(d.Approval.ExpiresAt, 64)
+	if a.ExpiresAt == "" {
+		a.ExpiresAt = str(d.Approval.ExpiresAtAlt, 64)
+	}
+	return a
+}
+
+// Meta is the approval as audit metadata.
+func (a *Approval) Meta() map[string]any {
+	m := map[string]any{"id": a.ID, "status": a.Status}
+	for k, v := range map[string]string{"by": a.By, "at": a.At, "note": a.Note, "expires_at": a.ExpiresAt} {
+		if v != "" {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// clip cuts s to at most max bytes without splitting a UTF-8 character.
+func clip(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	s = s[:max]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}

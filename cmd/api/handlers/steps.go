@@ -11,6 +11,7 @@ import (
 	"github.com/nickvd7/vaultrun/cmd/api/middleware"
 	"github.com/nickvd7/vaultrun/internal/audit"
 	"github.com/nickvd7/vaultrun/internal/models"
+	"github.com/nickvd7/vaultrun/internal/policy"
 	"github.com/nickvd7/vaultrun/internal/steps"
 )
 
@@ -94,6 +95,12 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 	}
 	if rec.Reason != "" {
 		meta["reason"] = rec.Reason
+	}
+	// A person's decision the policy reported (who approved or rejected the
+	// step, when, why) goes into the signed audit chain, and so into the
+	// evidence pack: anyone can check it without asking the policy service.
+	if a := policy.ApprovalFromDetails(rec.Details); a != nil {
+		meta["approval"] = a.Meta()
 	}
 	sh.h.audit.Log(c.Request.Context(), audit.Event{
 		Actor:     actor,

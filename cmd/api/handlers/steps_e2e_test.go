@@ -295,6 +295,16 @@ func TestStepsApprovalRequired(t *testing.T) {
 			})
 			return
 		}
+		if in.Activity == "pay out" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"allowed": true,
+				"details": map[string]any{"approval": map[string]any{
+					"id": 7, "status": "approved", "by": "controller@example.com",
+					"at": "2026-12-09T10:00:00+00:00", "note": "invoice checked", "args": map[string]any{"x": 1},
+				}},
+			})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"allowed": true})
 	}))
 	t.Cleanup(srv.Close)
@@ -348,5 +358,23 @@ func TestStepsApprovalRequired(t *testing.T) {
 	}
 	if fmt.Sprint(actions) != "[step.allowed step.approval_required step.allowed]" {
 		t.Fatalf("audit actions: %v", actions)
+	}
+
+	// The person's decision is in the signed audit entries: who, when, why;
+	// nothing else from the policy's details.
+	var metas []string
+	if err := testDB.Select(&metas, `
+		SELECT COALESCE(metadata->>'approval', '') FROM audit_logs
+		WHERE session_id = $1 AND action LIKE 'step.%' ORDER BY seq`, sid); err != nil {
+		t.Fatal(err)
+	}
+	var waited, used map[string]any
+	if len(metas) != 3 || metas[0] != "" || json.Unmarshal([]byte(metas[1]), &waited) != nil ||
+		json.Unmarshal([]byte(metas[2]), &used) != nil {
+		t.Fatalf("approval metadata: %q", metas)
+	}
+	if waited["status"] != "pending" || used["status"] != "approved" || used["by"] != "controller@example.com" ||
+		used["note"] != "invoice checked" || used["args"] != nil {
+		t.Fatalf("approval metadata: %v / %v", waited, used)
 	}
 }

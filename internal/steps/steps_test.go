@@ -237,3 +237,59 @@ func TestListRejectsNULCaseID(t *testing.T) {
 		t.Fatalf("expected ErrInvalid, got %v", err)
 	}
 }
+
+// approvalHook asks for approval on "pay out" until approved is set.
+type approvalHook struct{ approved bool }
+
+func (a *approvalHook) EvalStep(_ context.Context, in policy.StepInput) policy.StepDecision {
+	if in.Activity == "pay out" && !a.approved {
+		return policy.StepDecision{Allowed: false, ApprovalRequired: true, Reason: "needs approval"}
+	}
+	return policy.StepDecision{Allowed: true}
+}
+
+func TestApprovalRequiredIsStoredAndKeptOutOfHistory(t *testing.T) {
+	hook := &approvalHook{}
+	svc := steps.NewService(&memRepo{}, hook)
+	ctx := context.Background()
+	sid := uuid.New()
+	declare := func(activity string) *steps.Result {
+		t.Helper()
+		res, err := svc.Declare(ctx, steps.Declaration{SessionID: sid, CaseID: "inv-1", Activity: activity})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	declare("approve")
+	waiting := declare("pay out")
+	if waiting.Record.Allowed || !waiting.Record.ApprovalRequired || waiting.Record.Reason != "needs approval" {
+		t.Fatalf("waiting record: %+v", waiting.Record)
+	}
+	if strings.Join(waiting.History, ",") != "approve" {
+		t.Fatalf("a step waiting for approval must not enter history: %v", waiting.History)
+	}
+	hook.approved = true
+	done := declare("pay out")
+	if !done.Record.Allowed || done.Record.ApprovalRequired || done.Record.Seq != 3 {
+		t.Fatalf("approved record: %+v", done.Record)
+	}
+	if strings.Join(done.History, ",") != "approve,pay out" {
+		t.Fatalf("history: %v", done.History)
+	}
+}
+
+// A hook that says both allowed and approval-required is treated as allowed only.
+type confusedHook struct{}
+
+func (confusedHook) EvalStep(_ context.Context, _ policy.StepInput) policy.StepDecision {
+	return policy.StepDecision{Allowed: true, ApprovalRequired: true}
+}
+
+func TestApprovalRequiredNeverAccompaniesAllowed(t *testing.T) {
+	svc := steps.NewService(&memRepo{}, confusedHook{})
+	res, err := svc.Declare(context.Background(), steps.Declaration{SessionID: uuid.New(), Activity: "x"})
+	if err != nil || !res.Record.Allowed || res.Record.ApprovalRequired {
+		t.Fatalf("record %+v err %v", res.Record, err)
+	}
+}

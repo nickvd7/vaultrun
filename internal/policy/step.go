@@ -43,10 +43,16 @@ type StepInput struct {
 
 // StepDecision is the outcome of a step evaluation. Details is passed back to
 // the caller unchanged (e.g. the activities that would be allowed instead).
+//
+// ApprovalRequired marks a step that is not allowed *yet*: the policy wants a
+// person to approve it first. It only ever accompanies Allowed == false, so a
+// caller that ignores it still does not carry the step out. After approval the
+// agent declares the same step again and the policy allows it.
 type StepDecision struct {
-	Allowed bool            `json:"allowed"`
-	Reason  string          `json:"reason,omitempty"`
-	Details json.RawMessage `json:"details,omitempty"`
+	Allowed          bool            `json:"allowed"`
+	ApprovalRequired bool            `json:"approval_required,omitempty"`
+	Reason           string          `json:"reason,omitempty"`
+	Details          json.RawMessage `json:"details,omitempty"`
 }
 
 // StepHook is the extension point for step-level (process) policy.
@@ -84,7 +90,9 @@ const (
 //
 // It is fail-closed: a timeout, a transport error, a non-2xx status or a body
 // that is not a decision all deny the step. The endpoint receives StepInput as
-// JSON and answers {"allowed": bool, "reason": string, "details": any}.
+// JSON and answers {"allowed": bool, "reason": string, "details": any}, plus
+// optionally "approval_required": true with "allowed": false for a step that
+// waits for a person's approval.
 type WebhookStepHook struct {
 	url            string
 	secret         []byte
@@ -224,14 +232,17 @@ func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecisi
 	}
 
 	var out struct {
-		Allowed *bool           `json:"allowed"`
-		Reason  string          `json:"reason"`
-		Details json.RawMessage `json:"details"`
+		Allowed          *bool           `json:"allowed"`
+		ApprovalRequired bool            `json:"approval_required"`
+		Reason           string          `json:"reason"`
+		Details          json.RawMessage `json:"details"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || out.Allowed == nil {
 		return deny("step policy: invalid decision")
 	}
 	d := StepDecision{Allowed: *out.Allowed, Reason: cleanReason(out.Reason)}
+	// "Approval required" never turns a step into an allowed one.
+	d.ApprovalRequired = out.ApprovalRequired && !d.Allowed
 	// Details are stored as jsonb, which cannot hold U+0000: drop them rather
 	// than fail the insert. The decision itself still stands.
 	if len(out.Details) > 0 && string(out.Details) != "null" && !bytes.Contains(out.Details, []byte(`\u0000`)) {
@@ -239,6 +250,9 @@ func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecisi
 	}
 	if !d.Allowed && d.Reason == "" {
 		d.Reason = "denied by step policy"
+		if d.ApprovalRequired {
+			d.Reason = "waiting for approval by a person"
+		}
 	}
 	return d
 }

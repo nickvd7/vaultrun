@@ -70,8 +70,9 @@ const (
 	ActionSessionFromTemplate = "session.created_from_template"
 
 	// Business step actions (step policy decisions)
-	ActionStepAllowed = "step.allowed"
-	ActionStepDenied  = "step.denied"
+	ActionStepAllowed          = "step.allowed"
+	ActionStepDenied           = "step.denied"
+	ActionStepApprovalRequired = "step.approval_required"
 
 	// Multi-agent collaboration actions
 	ActionAgentJoined          = "agent.joined"

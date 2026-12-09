@@ -273,3 +273,80 @@ func TestStepsConcurrentDeclarationsSerialized(t *testing.T) {
 		t.Fatalf("rows=%d distinct seq=%d, want 12/12", n, distinct)
 	}
 }
+
+// A policy that wants a person's approval: the step answers 403 with
+// approval_required, is stored as such, stays out of the history and is
+// audited as step.approval_required. Once approved it is an ordinary step.
+func TestStepsApprovalRequired(t *testing.T) {
+	truncateStepTables(t)
+	approved := false
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in policy.StepInput
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		mu.Lock()
+		ok := approved
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if in.Activity == "pay out" && !ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"allowed": false, "approval_required": true, "reason": "waiting for approval #7",
+				"details": map[string]any{"approval": map[string]any{"id": 7, "status": "pending"}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"allowed": true})
+	}))
+	t.Cleanup(srv.Close)
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := stepsRouter(t, hook)
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+
+	if code, _ := declare(t, r, key, sid, `{"case_id":"inv-1","activity":"approve"}`); code != http.StatusOK {
+		t.Fatalf("approve: %d", code)
+	}
+	w := rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", `{"case_id":"inv-1","activity":"pay out"}`, keyHdr(key))
+	var pending struct {
+		Allowed          bool         `json:"allowed"`
+		ApprovalRequired bool         `json:"approval_required"`
+		Reason           string       `json:"reason"`
+		History          []string     `json:"history"`
+		Step             steps.Record `json:"step"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &pending)
+	if w.Code != http.StatusForbidden || pending.Allowed || !pending.ApprovalRequired || pending.Reason != "waiting for approval #7" {
+		t.Fatalf("pending: %d %s", w.Code, w.Body)
+	}
+	if len(pending.History) != 1 || !pending.Step.ApprovalRequired {
+		t.Fatalf("pending history/record: %+v", pending)
+	}
+
+	mu.Lock()
+	approved = true
+	mu.Unlock()
+	code, res := declare(t, r, key, sid, `{"case_id":"inv-1","activity":"pay out"}`)
+	if code != http.StatusOK || !res.Allowed || res.Step.Seq != 3 || len(res.History) != 2 {
+		t.Fatalf("approved: %d %+v", code, res)
+	}
+
+	w = rec(r, "GET", "/api/v1/sessions/"+sid.String()+"/steps?case_id=inv-1", "", keyHdr(key))
+	var list struct {
+		Steps []steps.Record `json:"steps"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Steps) != 3 || !list.Steps[1].ApprovalRequired || list.Steps[2].ApprovalRequired {
+		t.Fatalf("list: %s", w.Body)
+	}
+
+	var actions []string
+	if err := testDB.Select(&actions, `
+		SELECT action FROM audit_logs WHERE session_id = $1 AND action LIKE 'step.%' ORDER BY seq`, sid); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(actions) != "[step.allowed step.approval_required step.allowed]" {
+		t.Fatalf("audit actions: %v", actions)
+	}
+}

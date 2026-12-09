@@ -3,7 +3,8 @@
 //
 // A case is one unit of work inside a session (a claim, an invoice). Its
 // history is the list of activities that were allowed earlier, oldest first;
-// denied steps are stored as evidence but never become history. Declarations
+// denied steps, and steps waiting for a person's approval, are stored as
+// evidence but never become history. Declarations
 // for the same case are serialized, so the policy always sees a consistent
 // history.
 package steps
@@ -42,10 +43,12 @@ type Record struct {
 	Activity  string          `db:"activity" json:"activity"`
 	Args      json.RawMessage `db:"args" json:"args"`
 	Allowed   bool            `db:"allowed" json:"allowed"`
-	Reason    string          `db:"reason" json:"reason,omitempty"`
-	Details   json.RawMessage `db:"details" json:"details,omitempty"`
-	Actor     string          `db:"actor" json:"actor,omitempty"`
-	CreatedAt time.Time       `db:"created_at" json:"created_at"`
+	// ApprovalRequired: not allowed yet, waiting for a person (never with Allowed).
+	ApprovalRequired bool            `db:"approval_required" json:"approval_required,omitempty"`
+	Reason           string          `db:"reason" json:"reason,omitempty"`
+	Details          json.RawMessage `db:"details" json:"details,omitempty"`
+	Actor            string          `db:"actor" json:"actor,omitempty"`
+	CreatedAt        time.Time       `db:"created_at" json:"created_at"`
 }
 
 // Declaration is what a caller asks for.
@@ -157,6 +160,7 @@ func (s *Service) Declare(ctx context.Context, d Declaration) (*Result, error) {
 			Actor:     d.Actor,
 		})
 		r.Allowed, r.Reason, r.Details = dec.Allowed, dec.Reason, dec.Details
+		r.ApprovalRequired = dec.ApprovalRequired && !dec.Allowed
 		return r, nil
 	})
 	if err != nil {

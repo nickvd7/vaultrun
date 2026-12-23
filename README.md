@@ -13,6 +13,12 @@
 
 **Run your AI agents' code in isolated sandboxes on your own infrastructure, and prove to your auditor exactly what they did.** — [vaultrun.dev](https://vaultrun.dev) · [llms.txt](https://vaultrun.dev/llms.txt) · [PyPI](https://pypi.org/project/vaultrun-sdk/)
 
+<p align="center">
+  <img src="site/brand/agents-md-hint.gif" alt="AGENTS.md is a hint, not enforcement — VaultRun enforces sandbox boundaries at runtime" width="800">
+</p>
+
+<p align="center"><a href="site/brand/agents-md-hint.mp4">Full video (MP4, 1920×1080)</a></p>
+
 - **Isolated.** Every agent session gets its own container: no Linux capabilities, read-only root filesystem, seccomp, no network unless you allowlist hosts, and optionally [gVisor](docs/configuration.md#sandbox-runtime-gvisor), a user-space kernel between agent code and your host.
 - **Yours.** Self-hosted. No SaaS, no telemetry. Code, data and prompts stay in your network.
 - **Provable.** Every session exports as a [signed evidence pack](docs/features/evidence-packs.md) (commands, outputs, files, audit log) with an independent RFC 3161 timestamp. Anyone with the public key verifies it offline; change one byte and it fails.

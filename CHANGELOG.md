@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- **Steps-only sessions.** `POST /api/v1/sessions` with `steps_only: true` creates a session without a container, for business steps taken outside a sandbox (migration 027). Idle cleanup does not stop it, and it has its own limit, `MAX_STEPS_ONLY_SESSIONS_PER_ACTOR`. See [docs/features/step-policy.md](docs/features/step-policy.md).
+
 ---
 
 ## [0.6.0] — 2026-12-23
@@ -31,7 +34,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **The production profile starts.** `deployments/prod` is mode `755`, so the API user can read the certificate. `api.key` is not world-readable: uid 65532 gets read access through an ACL or by owning the file. Caddy's site is `127.0.0.1` and `localhost` with `default_sni`, so a client that sends no SNI still gets a certificate. HTTP on port 13443 redirects to `https://127.0.0.1:18443`. The API healthcheck uses HTTPS when TLS is configured. `make bootstrap-key` follows `ENV_FILE` and `PORT`. `make down-all` removes only the sandboxes of the workspace in that env file.
 
 ### Added
-- **Steps-only sessions.** `POST /api/v1/sessions` with `steps_only: true` creates a session without a container, for business steps taken outside a sandbox (migration 027). Idle cleanup does not stop it, and it has its own limit, `MAX_STEPS_ONLY_SESSIONS_PER_ACTOR`. See [docs/features/step-policy.md](docs/features/step-policy.md).
 - **Step policy: the approval decision in the audit chain.** When the policy reports `details.approval` (id, status, who decided, when, note, expiry), the `step.*` audit entry carries it as `approval` in its metadata. It is signed with the entry, so the evidence pack shows who approved or rejected a step. Only those fields are kept, cut to a fixed length. See [docs/features/step-policy.md](docs/features/step-policy.md).
 - **Step policy: approval by a person.** A policy can answer `"allowed": false, "approval_required": true` for a step that may happen only after a person approved it. VaultRun stores it (migration 026), keeps it out of the case history and audits it as `step.approval_required`; the agent gets `403` with `approval_required: true` (MCP: `AWAITING APPROVAL`) and declares the step again once it is approved. See [docs/features/step-policy.md](docs/features/step-policy.md).
 - **Step policy**: agents declare business steps (`POST /api/v1/sessions/:id/steps`, MCP `declare_step` / `list_steps`). An external HTTP policy (`STEP_POLICY_URL`, HMAC-signed with `STEP_POLICY_SECRET`) sees the case history and allows or denies each step; it is fail-closed. Decisions are stored per case (migration 025) and written to the audit chain as `step.allowed` / `step.denied`. Enterprise overlays can supply their own `policy.StepHook`. See [docs/features/step-policy.md](docs/features/step-policy.md).

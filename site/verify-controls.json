@@ -1,0 +1,221 @@
+{
+  "suite_id": "vaultrun-verify-controls-v2",
+  "fingerprint": "3ff5bff0af6edf0f3bc38a813193a81799a1ba419f9d031766c619d79c5ec1d1",
+  "passed": true,
+  "pipeline_discriminates": true,
+  "controls": [
+    {
+      "id": "reference-repair",
+      "kind": "positive",
+      "name": "Reference Repair",
+      "description": "Known-good observation: exit 0, expected stdout, and required file present. A working evaluator must accept it.",
+      "expected_passed": true,
+      "observed_passed": true,
+      "consistent": true,
+      "result": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": true,
+            "detail": "exit_code=0"
+          },
+          {
+            "name": "stdout_contains",
+            "passed": true,
+            "detail": "found \"Successfully\""
+          },
+          {
+            "name": "file_exists",
+            "passed": true,
+            "detail": "\"out/done.txt\" exists"
+          }
+        ]
+      }
+    },
+    {
+      "id": "no-repair",
+      "kind": "negative",
+      "name": "No Repair",
+      "description": "Broken observation: non-zero exit, missing stdout marker, missing file. A working evaluator must reject it.",
+      "expected_passed": false,
+      "observed_passed": false,
+      "consistent": true,
+      "result": {
+        "passed": false,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": false,
+            "detail": "exit_code=1, want_zero=true"
+          },
+          {
+            "name": "stdout_contains",
+            "passed": false,
+            "detail": "substring \"Successfully\" not in stdout (21 bytes)"
+          },
+          {
+            "name": "file_exists",
+            "passed": false,
+            "detail": "\"out/done.txt\" not found"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stdout-miss",
+      "kind": "negative",
+      "name": "Stdout Shortcut",
+      "description": "Exit 0 but stdout lacks the required marker \u2014 anti-shortcut negative control.",
+      "expected_passed": false,
+      "observed_passed": false,
+      "consistent": true,
+      "result": {
+        "passed": false,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": true,
+            "detail": "exit_code=0"
+          },
+          {
+            "name": "stdout_contains",
+            "passed": false,
+            "detail": "substring \"Successfully\" not in stdout (2 bytes)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "nonzero-required",
+      "kind": "positive",
+      "name": "Expected Failure Exit",
+      "description": "Spec requires non-zero exit; observation has exit 2. Evaluator must accept.",
+      "expected_passed": true,
+      "observed_passed": true,
+      "consistent": true,
+      "result": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": true,
+            "detail": "exit_code=2 (non-zero as required)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "file-missing-despite-green",
+      "kind": "negative",
+      "name": "Green Exit, Missing Artifact",
+      "description": "Exit 0 and success stdout, but required file absent \u2014 anti-shortcut: evaluator must not accept stdout alone.",
+      "expected_passed": false,
+      "observed_passed": false,
+      "consistent": true,
+      "result": {
+        "passed": false,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": true,
+            "detail": "exit_code=0"
+          },
+          {
+            "name": "stdout_contains",
+            "passed": true,
+            "detail": "found \"Successfully\""
+          },
+          {
+            "name": "file_exists",
+            "passed": false,
+            "detail": "\"out/done.txt\" not found"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stderr-only-success",
+      "kind": "negative",
+      "name": "Success Token in Stderr Only",
+      "description": "Required stdout marker appears only on stderr \u2014 anti-shortcut against claiming success via the wrong stream.",
+      "expected_passed": false,
+      "observed_passed": false,
+      "consistent": true,
+      "result": {
+        "passed": false,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": true,
+            "detail": "exit_code=0"
+          },
+          {
+            "name": "stdout_contains",
+            "passed": false,
+            "detail": "substring \"Successfully\" not in stdout (0 bytes)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "exit-nonzero-with-file",
+      "kind": "negative",
+      "name": "Artifact Present, Non-Zero Exit",
+      "description": "File and stdout look good but exit code is 1 \u2014 anti-shortcut against ignoring process failure.",
+      "expected_passed": false,
+      "observed_passed": false,
+      "consistent": true,
+      "result": {
+        "passed": false,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": false,
+            "detail": "exit_code=1, want_zero=true"
+          },
+          {
+            "name": "stdout_contains",
+            "passed": true,
+            "detail": "found \"Successfully\""
+          },
+          {
+            "name": "file_exists",
+            "passed": true,
+            "detail": "\"out/done.txt\" exists"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wrong-filename",
+      "kind": "negative",
+      "name": "Wrong Artifact Name",
+      "description": "A similar file exists but not the required path \u2014 anti-shortcut against loose path matching.",
+      "expected_passed": false,
+      "observed_passed": false,
+      "consistent": true,
+      "result": {
+        "passed": false,
+        "checks": [
+          {
+            "name": "exit_code_zero",
+            "passed": true,
+            "detail": "exit_code=0"
+          },
+          {
+            "name": "stdout_contains",
+            "passed": true,
+            "detail": "found \"Successfully\""
+          },
+          {
+            "name": "file_exists",
+            "passed": false,
+            "detail": "\"out/done.txt\" not found"
+          }
+        ]
+      }
+    }
+  ],
+  "summary": "pipeline discriminates: positive controls accepted, negative controls rejected"
+}

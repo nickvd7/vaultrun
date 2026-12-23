@@ -4,6 +4,8 @@ Status: **shipped**. Frozen positive/negative controls that certify the VaultRun
 
 Inspired by verification-first patterns (e.g. FaultWright Demo V0): prove the *pipeline discriminates* known-good from known-bad under one frozen suite identity — before trusting `verify_checkpoint` on agent runs.
 
+Public record: [vaultrun.dev/verify.html](https://vaultrun.dev/verify.html).
+
 ## Idea
 
 | Control | Kind | Expectation |

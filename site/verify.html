@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VaultRun verify controls — frozen public record</title>
+<meta name="description" content="Public record of the VaultRun verify-controls suite: reference-repair passes, no-repair fails, and the pipeline discriminates known-good from known-bad.">
+<link rel="canonical" href="https://vaultrun.dev/verify.html">
+<link rel="alternate" type="text/plain" title="llms.txt" href="https://vaultrun.dev/llms.txt">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:title" content="VaultRun verify controls">
+<meta property="og:description" content="Frozen positive and negative controls for the VaultRun verify evaluator.">
+<meta property="og:url" content="https://vaultrun.dev/verify.html">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://vaultrun.dev/brand/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://vaultrun.dev/brand/og.png">
+<link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/brand/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
+<link rel="stylesheet" href="/nav.css">
+<link rel="stylesheet" href="/site.css">
+<style>
+  :root { --bg:#000; --bg-alt:#111; --fg:#f2f2f2; --dim:#a3a3a3; --faint:#555; --line:#1f1f1f; --ok:#9d9; --no:#e88; }
+  * { box-sizing: border-box; }
+  html { overflow-x: clip; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:14.5px; line-height:1.55; overflow-x:clip; max-width:100%; }
+  a { color:var(--fg); text-underline-offset:3px; }
+  .wrap { max-width:860px; margin:0 auto; padding:32px 16px 72px; width:100%; }
+  h1 { font-size:26px; margin:0 0 8px; line-height:1.15; }
+  h2 { font-size:18px; margin:32px 0 8px; }
+  .lede, p, li { color:var(--dim); }
+  .note { border:1px solid var(--line); background:var(--bg-alt); padding:12px 14px; color:var(--dim); font-size:13px; margin:20px 0; overflow-wrap:anywhere; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:20px 0; }
+  .card { border:1px solid var(--line); background:var(--bg-alt); padding:16px; }
+  .card h2 { margin-top:0; }
+  .pass { color:var(--ok); }
+  .fail { color:var(--no); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--faint); font-weight:500; }
+  code { overflow-wrap:anywhere; }
+  footer { margin-top:40px; padding-top:24px; border-top:1px solid var(--line); color:var(--faint); font-size:12px; display:flex; flex-wrap:wrap; gap:8px 16px; }
+  footer a { color:var(--dim); text-decoration:none; }
+  @media (max-width: 700px) { .pair { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header class="site-nav" id="site-nav">
+  <div class="nav-inner">
+    <a class="brand" href="/" aria-label="VaultRun home"><span class="mark" aria-hidden="true">&gt;_</span>VaultRun</a>
+    <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu">☰</button>
+    <div class="nav-backdrop"></div>
+    <nav class="nav-links" id="nav-menu" aria-label="Main">
+      <a href="/#how">How it works</a>
+      <a href="/#security">Security</a>
+      <a href="/#mcp">MCP</a>
+      <a href="/#local">Local AI</a>
+      <a href="/use-cases.html">Use cases</a>
+      <a href="/verify.html" aria-current="page">Verify</a>
+      <a href="/flowd.html">Flowd</a>
+      <a href="/enterprise.html">Enterprise</a>
+      <a href="/#contact">Contact</a>
+      <a class="nav-gh" href="https://github.com/nickvd7/vaultrun">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+  <h1>Verify controls</h1>
+  <p class="lede">A frozen public record of the evaluator self-check. The same suite identity is used on every run. The agent does not grade its own work: the evaluator is scored against known-good and known-bad observations.</p>
+  <div class="note">
+    Suite <code>vaultrun-verify-controls-v2</code><br>
+    Fingerprint <code>3ff5bff0af6edf0f3bc38a813193a81799a1ba419f9d031766c619d79c5ec1d1</code><br>
+    <code>pipeline_discriminates</code>: true. Download the report: <a href="/verify-controls.json">verify-controls.json</a>.
+  </div>
+
+  <div class="pair">
+    <div class="card">
+      <h2>Reference repair</h2>
+      <p>Known-good observation: exit 0, stdout contains <code>Successfully</code>, file <code>out/done.txt</code> is present.</p>
+      <p class="pass">PASS</p>
+    </div>
+    <div class="card">
+      <h2>No repair</h2>
+      <p>Known-bad observation: exit 1, missing success marker, missing file.</p>
+      <p class="fail">FAIL</p>
+    </div>
+  </div>
+
+  <h2>Full suite</h2>
+  <table>
+    <thead><tr><th>Control</th><th>Kind</th><th>Observed</th></tr></thead>
+    <tbody>
+      <tr><td>reference-repair</td><td>positive</td><td class="pass">PASS</td></tr>
+      <tr><td>no-repair</td><td>negative</td><td class="fail">FAIL</td></tr>
+      <tr><td>stdout-miss</td><td>negative</td><td class="fail">FAIL</td></tr>
+      <tr><td>nonzero-required</td><td>positive</td><td class="pass">PASS</td></tr>
+      <tr><td>file-missing-despite-green</td><td>negative</td><td class="fail">FAIL</td></tr>
+      <tr><td>stderr-only-success</td><td>negative</td><td class="fail">FAIL</td></tr>
+      <tr><td>exit-nonzero-with-file</td><td>negative</td><td class="fail">FAIL</td></tr>
+      <tr><td>wrong-filename</td><td>negative</td><td class="fail">FAIL</td></tr>
+    </tbody>
+  </table>
+
+  <h2>What this record does not prove</h2>
+  <ul>
+    <li>It does not prove that an agent finished a real task.</li>
+    <li>It does not prove sandbox isolation, network policy, or that a session evidence pack is signed.</li>
+    <li>It does not prove a production deployment. It only shows that this evaluator accepts the frozen positive controls and rejects the frozen negative controls.</li>
+    <li>Changing a control case requires a new suite id and a new fingerprint.</li>
+  </ul>
+  <p>Re-run it on your own API: <code>GET /api/v1/verify/controls</code>, or the MCP tool <code>verify_controls</code>. Spec: <a href="https://github.com/nickvd7/vaultrun/blob/main/docs/features/verify-controls.md">docs/features/verify-controls.md</a>.</p>
+
+  <footer>
+    <a href="/">VaultRun</a>
+    <a href="/#enterprise">Enterprise</a>
+    <a href="/llms.txt">llms.txt</a>
+    <a href="/#contact">Contact</a>
+    <a href="mailto:mail@030.dev">mail@030.dev</a>
+  </footer>
+</div>
+<script src="/nav.js"></script>
+</body>
+</html>

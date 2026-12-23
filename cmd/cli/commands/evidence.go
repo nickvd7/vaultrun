@@ -21,8 +21,8 @@ func newEvidenceCmd() *cobra.Command {
 		Use:   "evidence",
 		Short: "Export and verify signed session evidence packs",
 		Long: `An evidence pack is a signed record of everything a session did: its
-sandbox configuration, every command with its output, the workspace files and
-the audit entries. It is signed with Ed25519, so anyone with the public key can
+sandbox configuration, every command with its output, the workspace files,
+the declared steps and the audit entries. It is signed with Ed25519, so anyone with the public key can
 check it offline, without access to the VaultRun server.`,
 	}
 	cmd.AddCommand(newEvidenceExportCmd(), newEvidenceVerifyCmd(), newEvidenceTimestampCmd(), newEvidencePublicKeyCmd(), newEvidenceKeygenCmd())
@@ -321,6 +321,34 @@ func printPackSummary(w io.Writer, p *evidence.Pack, keyID string, stamp *eviden
 			strings.TrimSpace(r.Command+" "+strings.Join(r.Args, " ")))
 	}
 	fmt.Fprintf(w, "Files     %d\n", len(p.Files))
+	if len(p.Steps) > 0 {
+		used := 0
+		for _, s := range p.Steps {
+			if s.UsedAt != nil {
+				used++
+			}
+		}
+		fmt.Fprintf(w, "Steps     %d (%d spent)\n", len(p.Steps), used)
+		for _, s := range p.Steps {
+			state := "denied"
+			if s.Allowed {
+				state = "allowed"
+			} else if s.ApprovalRequired {
+				state = "approval"
+			}
+			spent := ""
+			if s.UsedAt != nil {
+				spent = " spent"
+				if s.UsedEffect != "" {
+					spent += " " + s.UsedEffect
+				}
+				if s.Host != "" {
+					spent += " " + s.Host
+				}
+			}
+			fmt.Fprintf(w, "          %s  %s  %s%s\n", s.CaseID, state, s.Activity, spent)
+		}
+	}
 
 	verified := 0
 	for _, e := range p.Audit.Entries {

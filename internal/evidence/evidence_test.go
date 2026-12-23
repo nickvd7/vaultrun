@@ -39,7 +39,13 @@ func testPack() *Pack {
 		Session:    Session{ID: "s1", Image: "python:3.12-slim", Runtime: "runsc", Status: "running"},
 		Runs:       []Run{NewRun(Run{ID: "r1", Command: "python", Args: []string{"x.py"}, ExitCode: &exit}, "hello <world> & é\n", "")},
 		Files:      []File{{Path: "/x.py", Size: 3, SHA256: SHA256Hex("abc")}},
-		Audit:      AuditRecord{Scope: AuditScopeAll, Signed: true, Entries: []AuditEntry{{ID: "a1", Action: "session.created", SigStatus: "valid"}}},
+		Steps: []Step{{
+			ID: "st1", CaseID: "CLM-1002", Seq: 1, Activity: "fetch invoice",
+			Args: json.RawMessage(`{"host":"api.example.com"}`), Allowed: true,
+			CreatedAt: time.Date(2026, 10, 29, 8, 1, 0, 0, time.UTC),
+			Host:      "api.example.com",
+		}},
+		Audit: AuditRecord{Scope: AuditScopeAll, Signed: true, Entries: []AuditEntry{{ID: "a1", Action: "session.created", SigStatus: "valid"}}},
 	}
 }
 
@@ -64,6 +70,9 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 	}
 	if got.Session.Runtime != "runsc" || got.Runs[0].Stdout != "hello <world> & é\n" {
 		t.Errorf("pack did not round-trip: %+v", got)
+	}
+	if len(got.Steps) != 1 || got.Steps[0].Host != "api.example.com" || got.Steps[0].Activity != "fetch invoice" {
+		t.Errorf("steps did not round-trip: %+v", got.Steps)
 	}
 	if f := Check(got); len(f) != 0 {
 		t.Errorf("clean pack has findings: %+v", f)

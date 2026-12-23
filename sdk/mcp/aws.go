@@ -249,6 +249,9 @@ func (s *server) toolS3GetObject(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolS3PutObject(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "s3_put_object"); err != nil {
+		return mcpToolResult{}, err
+	}
 	client, err := s.s3OrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -277,6 +280,9 @@ func (s *server) toolS3PutObject(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolS3DeleteObject(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "s3_delete_object"); err != nil {
+		return mcpToolResult{}, err
+	}
 	client, err := s.s3OrErr()
 	if err != nil {
 		return mcpToolResult{}, err

@@ -245,6 +245,7 @@ At the per-actor session limit the API answers 429.
 | `MAX_SESSION_MEMORY_MB` | `8192` | Maximum RAM in megabytes per session |
 | `MAX_SESSION_TIMEOUT_SEC` | `86400` | Maximum run `timeout_seconds` (86400 = 24 h) |
 | `MAX_SESSIONS_PER_ACTOR` | `20` | Maximum concurrent sessions per API key actor. `0` = unlimited. |
+| `MAX_STEPS_ONLY_SESSIONS_PER_ACTOR` | `10000` | Maximum open `steps_only` sessions (no container) per API key actor. `0` = unlimited. |
 
 ---
 
@@ -270,6 +271,8 @@ At the per-actor session limit the API answers 429.
 | `STEP_POLICY_TOKEN` | | Sent as `Authorization: Bearer <token>` so the policy endpoint can authenticate VaultRun with its own API key (e.g. a Praitos API key). |
 | `STEP_POLICY_TIMEOUT_MS` | `2000` | Timeout for one step policy request; a timeout denies the step. |
 | `STEP_POLICY_VERIFY_RESPONSE` | `false` | Deny every step whose answer lacks a valid `X-VaultRun-Response-Signature` (HMAC over the request signature and the answer). Needs `STEP_POLICY_SECRET`; startup fails without it. |
+| `STEP_ENFORCE` | `false` | Require an unused allowed `step_id` on runs, file writes/deletes and fetches. Case and args must match the declaration. A step is spent once. See [features/step-policy.md](features/step-policy.md). |
+| `STEP_TTL_SECONDS` | `0` | Unused allowed steps older than this cannot be spent. `0` = no expiry. |
 
 ---
 

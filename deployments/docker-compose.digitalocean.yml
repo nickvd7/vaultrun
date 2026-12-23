@@ -1,0 +1,7 @@
+# Overlay for a DigitalOcean Droplet. Use with the main Compose file:
+#   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.digitalocean.yml up -d
+# Secrets still come from .env (SECRETS_DO_TOKEN, SECRETS_DO_REGION). See docs/digitalocean.md.
+services:
+  api:
+    environment:
+      - SECRETS_PROVIDER=digitalocean

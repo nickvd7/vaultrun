@@ -170,6 +170,8 @@ jobs:
         run: |
           [ "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3000/)" = "200" ]
           FID=$(docker compose -f deployments/docker-compose.yml --env-file .env ps -q frontend)
+          # With cached images this runs seconds after the start, before the first health checks.
+          for _ in $(seq 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$FID")" = "healthy" ] && break; sleep 1; done
           [ "$(docker inspect -f '{{.State.Health.Status}}' "$FID")" = "healthy" ]
           [ "$(curl -sS -o /dev/null -w '%{http_code}' 'http://localhost:3000/api/v1/sessions?limit=1')" = "401" ]
           [ "$(curl -sS -o /dev/null -w '%{http_code}' 'http://localhost:3000/api/v1/sessions?limit=1' -H "X-API-Key: $API_KEY")" = "200" ]

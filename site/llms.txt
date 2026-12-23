@@ -20,7 +20,7 @@ VaultRun lets AI agents safely execute code, query databases, call cloud APIs, a
 
 - [Architecture](https://github.com/nickvd7/vaultrun/blob/main/docs/architecture.md): System design and components
 - [Security model](https://github.com/nickvd7/vaultrun/blob/main/docs/security.md): Isolation, auth, audit, hardening
-- [MCP server](https://github.com/nickvd7/vaultrun/blob/main/docs/mcp.md): 74 tools (54 core + 8 browser + 4 memory + 3 verify + 2 steps + 3 task control), stdio and HTTP transports
+- [MCP server](https://github.com/nickvd7/vaultrun/blob/main/docs/mcp.md): 75 tools (54 core + 8 browser + 4 memory + 3 verify + 3 steps + 3 task control), stdio and HTTP transports
 - [Configuration](https://github.com/nickvd7/vaultrun/blob/main/docs/configuration.md): Environment variables and options
 - [SSO setup](https://github.com/nickvd7/vaultrun/blob/main/docs/sso-setup.md): OIDC and SAML (Enterprise)
 - [CI runner](https://github.com/nickvd7/vaultrun/blob/main/docs/ci-runner.md): GitHub webhook → sandboxed CI

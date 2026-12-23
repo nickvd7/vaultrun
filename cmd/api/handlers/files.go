@@ -82,6 +82,9 @@ func (fh *FileHandler) Upload(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
 		return
 	}
+	if _, ok := fh.h.consumeStep(c, sessionID, ticketFromForm(c), "file.upload"); !ok {
+		return
+	}
 
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
@@ -282,6 +285,9 @@ func (fh *FileHandler) Delete(c *gin.Context) {
 
 	// C-2: verify caller owns the session or is an org executor (delete file = write).
 	if _, ok := fh.h.checkSessionAccess(c, sessionID, models.OrgRoleExecutor); !ok {
+		return
+	}
+	if _, ok := fh.h.consumeStep(c, sessionID, ticketFromQuery(c), "file.delete"); !ok {
 		return
 	}
 

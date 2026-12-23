@@ -35,6 +35,9 @@ func (s *server) toolSQLiteQuery(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolSQLiteExecute(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "sqlite_execute"); err != nil {
+		return mcpToolResult{}, err
+	}
 	if err := s.sqliteOrErr(); err != nil {
 		return mcpToolResult{}, err
 	}

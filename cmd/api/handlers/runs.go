@@ -110,6 +110,7 @@ type createRunRequest struct {
 	TimeoutSeconds int               `json:"timeout_seconds"`
 	// Secrets is a list of secret names to resolve and inject as environment variables.
 	Secrets []string `json:"secrets"`
+	stepTicket
 }
 
 // validateCommand rejects a command line passed as the executable. Commands
@@ -163,6 +164,13 @@ func (rh *RunHandler) Execute(c *gin.Context) {
 		return
 	}
 	if !validateWorkingDir(c, &req.WorkingDir) {
+		return
+	}
+	if rh.h.stepEnforce() && len(req.Secrets) > 0 {
+		c.JSON(http.StatusForbidden, gin.H{"error": "secrets cannot be injected into a run when STEP_ENFORCE is on; use POST /sessions/:id/fetch"})
+		return
+	}
+	if _, ok := rh.h.consumeStep(c, sessionID, req.stepTicket, "run"); !ok {
 		return
 	}
 
@@ -252,6 +260,13 @@ func (rh *RunHandler) Stream(c *gin.Context) {
 		return
 	}
 	if !validateWorkingDir(c, &req.WorkingDir) {
+		return
+	}
+	if rh.h.stepEnforce() && len(req.Secrets) > 0 {
+		c.JSON(http.StatusForbidden, gin.H{"error": "secrets cannot be injected into a run when STEP_ENFORCE is on; use POST /sessions/:id/fetch"})
+		return
+	}
+	if _, ok := rh.h.consumeStep(c, sessionID, req.stepTicket, "run"); !ok {
 		return
 	}
 
@@ -416,6 +431,13 @@ func (rh *RunHandler) Async(c *gin.Context) {
 		return
 	}
 	if !validateWorkingDir(c, &req.WorkingDir) {
+		return
+	}
+	if rh.h.stepEnforce() && len(req.Secrets) > 0 {
+		c.JSON(http.StatusForbidden, gin.H{"error": "secrets cannot be injected into a run when STEP_ENFORCE is on; use POST /sessions/:id/fetch"})
+		return
+	}
+	if _, ok := rh.h.consumeStep(c, sessionID, req.stepTicket, "run"); !ok {
 		return
 	}
 

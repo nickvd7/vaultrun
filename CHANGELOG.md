@@ -7,6 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+- **Steps are spent on the effect.** With `STEP_ENFORCE=true`, a run, file write or fetch needs an unused allowed `step_id` whose case and args match. The step is marked used once. MCP tools that bypass the API spend the step through `POST /sessions/:id/steps/use`. Off by default. See [docs/features/step-policy.md](docs/features/step-policy.md).
+- **Fetch keeps the credential in the API.** `POST /sessions/:id/fetch` calls an HTTPS URL whose host is in the session `allowed_hosts`, attaches a named secret, and redacts it from the response. With `STEP_ENFORCE`, runs may not inject secrets into the sandbox.
+
+### Added
+- **Steps-only sessions.** `POST /api/v1/sessions` with `steps_only: true` creates a session without a container, for business steps taken outside a sandbox (migration 027). Idle cleanup does not stop it, and it has its own limit, `MAX_STEPS_ONLY_SESSIONS_PER_ACTOR`. See [docs/features/step-policy.md](docs/features/step-policy.md).
+- `SECRETS_PROVIDER=digitalocean` reads DigitalOcean Secrets Manager (`secret:read`). See [docs/secrets.md](docs/secrets.md) and [docs/digitalocean.md](docs/digitalocean.md).
+- MCP tool `http_fetch` (75 tools; 81 with Flowd).
+- Evidence packs include declared steps: the decision, and when the effect ran, `used_at`, `used_effect` and `used_by`. A fetch step also records the host. Credentials stay out of the pack.
+- Droplet/Compose notes and DigitalOcean Action Gateway setup for `vaultrun-mcp` over HTTPS with a Bearer token.
+
 ---
 
 ## [0.6.0] — 2026-12-23

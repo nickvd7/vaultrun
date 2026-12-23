@@ -26,6 +26,7 @@ import (
 	"github.com/nickvd7/vaultrun/internal/quota"
 	"github.com/nickvd7/vaultrun/internal/runner"
 	"github.com/nickvd7/vaultrun/internal/secrets"
+	"github.com/nickvd7/vaultrun/internal/steps"
 	"github.com/nickvd7/vaultrun/internal/warmpool"
 	"github.com/nickvd7/vaultrun/internal/workspace"
 )
@@ -51,6 +52,7 @@ type Hub struct {
 	evidenceTSARoots *x509.CertPool
 	sessionManager   *sessionManager // session access helper
 	orgManager       *orgManager     // org access helper
+	steps            *steps.Service
 }
 
 // sessionManager provides session access helpers
@@ -113,6 +115,9 @@ func (h *Hub) SetXFSQuota(x *quota.XFS) { h.xfsQuota = x }
 
 // SetQuota makes runs check the workspace size cap first.
 func (h *Hub) SetQuota(q *quota.Enforcer) { h.quota = q }
+
+// SetSteps attaches the business-step service so runs and fetches can consume a step.
+func (h *Hub) SetSteps(s *steps.Service) { h.steps = s }
 
 // admitRun refuses a run while the session's workspace is over its cap (and
 // unpauses a sandbox the cap had paused once it is back under). It writes the

@@ -9,7 +9,7 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// PGRepo is the Postgres Repo (table session_steps, migrations 025 and 026).
+// PGRepo is the Postgres Repo (table session_steps, migrations 025, 026 and 028).
 type PGRepo struct {
 	db *sqlx.DB
 }
@@ -83,7 +83,8 @@ func (r *PGRepo) List(ctx context.Context, sessionID uuid.UUID, caseID string, l
 	out := []Record{}
 	// details is NULL for most steps; COALESCE because json.RawMessage cannot scan NULL.
 	q := `SELECT id, session_id, case_id, seq, activity, args, allowed, approval_required, reason,
-	             COALESCE(details, 'null'::jsonb) AS details, actor, created_at
+	             COALESCE(details, 'null'::jsonb) AS details, actor, created_at,
+	             used_at, used_effect, used_by
 	      FROM session_steps WHERE session_id = $1`
 	args := []any{sessionID}
 	if caseID != "" {
@@ -102,4 +103,45 @@ func (r *PGRepo) List(ctx context.Context, sessionID uuid.UUID, caseID string, l
 		}
 	}
 	return out, nil
+}
+
+const stepSelect = `SELECT id, session_id, case_id, seq, activity, args, allowed, approval_required, reason,
+	             COALESCE(details, 'null'::jsonb) AS details, actor, created_at,
+	             used_at, used_effect, used_by
+	      FROM session_steps`
+
+func scanStep(rec *Record) {
+	if string(rec.Details) == "null" {
+		rec.Details = nil
+	}
+}
+
+// Get returns one step of this session.
+func (r *PGRepo) Get(ctx context.Context, sessionID, stepID uuid.UUID) (*Record, error) {
+	var rec Record
+	err := r.db.GetContext(ctx, &rec, stepSelect+` WHERE session_id = $1 AND id = $2`, sessionID, stepID)
+	if err != nil {
+		return nil, err
+	}
+	scanStep(&rec)
+	return &rec, nil
+}
+
+// Consume marks an unused allowed step as used. A concurrent second consume
+// loses: the UPDATE matches no unused row.
+func (r *PGRepo) Consume(ctx context.Context, sessionID, stepID uuid.UUID, effect, actor string) (*Record, error) {
+	var rec Record
+	err := r.db.GetContext(ctx, &rec, `
+		UPDATE session_steps
+		SET used_at = NOW(), used_effect = $3, used_by = $4
+		WHERE session_id = $1 AND id = $2 AND allowed AND NOT approval_required AND used_at IS NULL
+		RETURNING id, session_id, case_id, seq, activity, args, allowed, approval_required, reason,
+		          COALESCE(details, 'null'::jsonb) AS details, actor, created_at,
+		          used_at, used_effect, used_by`,
+		sessionID, stepID, effect, actor)
+	if err != nil {
+		return nil, err
+	}
+	scanStep(&rec)
+	return &rec, nil
 }

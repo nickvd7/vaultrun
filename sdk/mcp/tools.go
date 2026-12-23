@@ -105,6 +105,18 @@ func toolDefinitions() []mcpTool {
 						Type:        "string",
 						Description: "Execution timeout in seconds. Default: 30.",
 					},
+					"step_id": {
+						Type:        "string",
+						Description: "Allowed unused step to spend on this run. Required when STEP_ENFORCE is on.",
+					},
+					"case_id": {
+						Type:        "string",
+						Description: "Case id that must match the step. Defaults to the session id.",
+					},
+					"step_args_json": {
+						Type:        "string",
+						Description: "JSON object that must match the args declared with the step.",
+					},
 					"env": {
 						Type:        "string",
 						Description: "JSON object of environment variables (e.g. '{\"FOO\":\"bar\"}').",
@@ -138,7 +150,10 @@ func toolDefinitions() []mcpTool {
 						Type:        "string",
 						Description: "Destination path inside the workspace (e.g. '/script.py', '/data/input.csv').",
 					},
-					"content": {Type: "string", Description: "File content as a UTF-8 string."},
+					"content":        {Type: "string", Description: "File content as a UTF-8 string."},
+					"step_id":        {Type: "string", Description: "Allowed unused step to spend on this upload. Required when STEP_ENFORCE is on."},
+					"case_id":        {Type: "string", Description: "Case id that must match the step."},
+					"step_args_json": {Type: "string", Description: "JSON object that must match the step args."},
 				},
 				Required: []string{"session_id", "path", "content"},
 			},
@@ -176,8 +191,11 @@ func toolDefinitions() []mcpTool {
 			InputSchema: inputSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
-					"session_id": {Type: "string", Description: "The session ID."},
-					"path":       {Type: "string", Description: "Path of the file to delete (e.g. '/output.txt')."},
+					"session_id":     {Type: "string", Description: "The session ID."},
+					"path":           {Type: "string", Description: "Path of the file to delete (e.g. '/output.txt')."},
+					"step_id":        {Type: "string", Description: "Allowed unused step to spend on this delete. Required when STEP_ENFORCE is on."},
+					"case_id":        {Type: "string", Description: "Case id that must match the step."},
+					"step_args_json": {Type: "string", Description: "JSON object that must match the step args."},
 				},
 				Required: []string{"session_id", "path"},
 			},
@@ -872,6 +890,8 @@ func (s *server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 
 	case "verify_checkpoint":
 		return s.toolVerifyCheckpoint(ctx, args)
+	case "http_fetch":
+		return s.toolHTTPFetch(ctx, args)
 	case "declare_step":
 		return s.toolDeclareStep(ctx, args)
 	case "list_steps":
@@ -1071,6 +1091,11 @@ func (s *server) toolRunCommand(ctx context.Context, args map[string]string) (mc
 			req.TimeoutSeconds = n
 		}
 	}
+	ticket, err := ticketFromArgs(args)
+	if err != nil {
+		return mcpToolResult{}, err
+	}
+	req.StepID, req.CaseID, req.StepArgs = ticket.StepID, ticket.CaseID, ticket.StepArgs
 
 	run, err := s.client.RunCommand(ctx, sessionID, req)
 	if err != nil {
@@ -1111,7 +1136,11 @@ func (s *server) toolUploadFile(ctx context.Context, args map[string]string) (mc
 		return mcpToolResult{}, err
 	}
 
-	f, err := s.client.UploadFile(ctx, sessionID, path, content)
+	ticket, err := ticketFromArgs(args)
+	if err != nil {
+		return mcpToolResult{}, err
+	}
+	f, err := s.client.UploadFile(ctx, sessionID, path, content, ticket)
 	if err != nil {
 		return mcpToolResult{}, err
 	}
@@ -1167,7 +1196,11 @@ func (s *server) toolDeleteFile(ctx context.Context, args map[string]string) (mc
 	if err := sanitizePath(path); err != nil {
 		return mcpToolResult{}, err
 	}
-	if err := s.client.DeleteFile(ctx, sessionID, path); err != nil {
+	ticket, err := ticketFromArgs(args)
+	if err != nil {
+		return mcpToolResult{}, err
+	}
+	if err := s.client.DeleteFile(withStepTicketMCP(ctx, ticket), sessionID, path); err != nil {
 		return mcpToolResult{}, err
 	}
 	return textResult(fmt.Sprintf("File deleted: %s", path)), nil
@@ -1426,6 +1459,9 @@ func (s *server) toolGetSessionLogs(ctx context.Context, args map[string]string)
 // ---------------------------------------------------------------------------
 
 func (s *server) toolRunGithubRepo(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "run_github_repo"); err != nil {
+		return mcpToolResult{}, err
+	}
 	repoArg := args["repo"]
 	commandsArg := args["commands"]
 	if repoArg == "" {
@@ -1597,6 +1633,9 @@ func (s *server) toolRunGithubRepo(ctx context.Context, args map[string]string) 
 }
 
 func (s *server) toolGithubPostComment(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "github_post_comment"); err != nil {
+		return mcpToolResult{}, err
+	}
 	repoArg := args["repo"]
 	numberStr := args["number"]
 	body := args["body"]

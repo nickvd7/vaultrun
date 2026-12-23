@@ -174,6 +174,9 @@ func (s *server) toolFlowdExplainSuggestion(ctx context.Context, args map[string
 }
 
 func (s *server) toolFlowdApproveSuggestion(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "flowd_approve_suggestion"); err != nil {
+		return mcpToolResult{}, err
+	}
 	id := args["suggestion_id"]
 	if id == "" {
 		return mcpToolResult{}, fmt.Errorf("suggestion_id is required")
@@ -202,6 +205,9 @@ func (s *server) toolFlowdStats(ctx context.Context) (mcpToolResult, error) {
 }
 
 func (s *server) toolFlowdUndoRun(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "flowd_undo_run"); err != nil {
+		return mcpToolResult{}, err
+	}
 	id := args["run_id"]
 	if id == "" {
 		return mcpToolResult{}, fmt.Errorf("run_id is required")

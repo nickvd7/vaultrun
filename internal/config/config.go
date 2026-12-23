@@ -134,6 +134,10 @@ type AuthConfig struct {
 	StepPolicyTimeoutMs int    // STEP_POLICY_TIMEOUT_MS (default 2000)
 	// STEP_POLICY_VERIFY_RESPONSE: deny unless the answer is signed for this request.
 	StepPolicyVerifyResponse bool
+	// STEP_ENFORCE: runs, file writes and fetches need an unused allowed step_id.
+	StepEnforce bool
+	// STEP_TTL_SECONDS: unused allowed steps older than this cannot be consumed. 0 = no expiry.
+	StepTTLSeconds int
 }
 
 // SSOConfig holds configuration for OIDC and SAML SSO providers.
@@ -209,10 +213,11 @@ type ObservabilityConfig struct {
 
 // Limits caps applied to session creation requests.
 type SessionLimits struct {
-	MaxCPU              float64
-	MaxMemoryMB         int
-	MaxTimeoutSec       int
-	MaxSessionsPerActor int // 0 = unlimited
+	MaxCPU                       float64
+	MaxMemoryMB                  int
+	MaxTimeoutSec                int
+	MaxSessionsPerActor          int // 0 = unlimited
+	MaxStepsOnlySessionsPerActor int // sessions without a sandbox; 0 = unlimited
 }
 
 func Load() (*Config, error) {
@@ -321,6 +326,8 @@ func Load() (*Config, error) {
 				return v
 			}(),
 			StepPolicyVerifyResponse: func() bool { v, _ := strconv.ParseBool(getEnv("STEP_POLICY_VERIFY_RESPONSE", "false")); return v }(),
+			StepEnforce:              func() bool { v, _ := strconv.ParseBool(getEnv("STEP_ENFORCE", "false")); return v }(),
+			StepTTLSeconds:           envNonNegInt("STEP_TTL_SECONDS", 0),
 		},
 		SSO: func() SSOConfig {
 			oidcIssuer := getEnv("OIDC_ISSUER_URL", "")
@@ -502,7 +509,12 @@ func (c *Config) SessionLimits() SessionLimits {
 	if maxSessions < 0 {
 		maxSessions = 0
 	}
-	return SessionLimits{MaxCPU: maxCPU, MaxMemoryMB: maxMem, MaxTimeoutSec: maxTO, MaxSessionsPerActor: maxSessions}
+	maxStepsOnly, _ := strconv.Atoi(getEnv("MAX_STEPS_ONLY_SESSIONS_PER_ACTOR", "10000"))
+	if maxStepsOnly < 0 {
+		maxStepsOnly = 0
+	}
+	return SessionLimits{MaxCPU: maxCPU, MaxMemoryMB: maxMem, MaxTimeoutSec: maxTO, MaxSessionsPerActor: maxSessions,
+		MaxStepsOnlySessionsPerActor: maxStepsOnly}
 }
 
 // ImageAllowed returns true if the given image is permitted.

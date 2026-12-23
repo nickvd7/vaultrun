@@ -35,6 +35,9 @@ func (s *server) toolPGQuery(ctx context.Context, args map[string]string) (mcpTo
 }
 
 func (s *server) toolPGExecute(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "pg_execute"); err != nil {
+		return mcpToolResult{}, err
+	}
 	if err := s.pgOrErr(); err != nil {
 		return mcpToolResult{}, err
 	}

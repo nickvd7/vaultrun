@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +21,7 @@ import (
 	"github.com/nickvd7/vaultrun/internal/evidence/evidencetest"
 	"github.com/nickvd7/vaultrun/internal/models"
 	"github.com/nickvd7/vaultrun/internal/policy"
+	"github.com/nickvd7/vaultrun/internal/steps"
 	"github.com/nickvd7/vaultrun/internal/workspace"
 )
 
@@ -193,5 +195,53 @@ func TestEvidenceExportTimestamped(t *testing.T) {
 	r2, _ := newEvidenceRouter(t, testDB, signer, &evidencetest.TSA{URL: untrusted.URL, Roots: tsa.Roots})
 	if w := rec(r2, "GET", "/api/v1/sessions/"+id+"/evidence", "", masterHdr()); w.Code != http.StatusBadGateway {
 		t.Errorf("untrusted TSA: want 502, got %d: %s", w.Code, w.Body)
+	}
+}
+
+func TestEvidenceExportIncludesSteps(t *testing.T) {
+	truncateAll(t)
+	signer := newSignerT(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	cfg := &config.Config{
+		Auth:      config.AuthConfig{MasterKey: testMasterKey},
+		Workspace: config.WorkspaceConfig{BaseDir: t.TempDir(), MaxFileMB: 100},
+	}
+	hub := handlers.NewHub(testDB, nil, workspace.New(cfg.Workspace.BaseDir), nil, audit.New(testDB, ""), cfg, policy.AllowAll{}, nil, nil, nil, nil)
+	hub.SetEvidenceSigner(signer)
+	hub.SetSteps(steps.NewService(steps.NewPGRepo(testDB), nil))
+	api := r.Group("/api/v1", middleware.APIKeyAuth(testDB, testMasterKey, nil))
+	api.GET("/sessions/:id/evidence", handlers.NewEvidenceHandler(hub).Export)
+
+	id := uuid.New()
+	insertFakeSession(t, id.String(), "master")
+	stepID := uuid.New()
+	if _, err := testDB.Exec(`
+		INSERT INTO session_steps (id, session_id, case_id, seq, activity, args, allowed, actor, used_at, used_effect, used_by)
+		VALUES ($1, $2, 'CLM-1002', 1, 'fetch invoice', '{"host":"api.example.com"}', true, 'master', NOW(), 'fetch', 'master')`,
+		stepID, id); err != nil {
+		t.Fatal(err)
+	}
+
+	w := rec(r, "GET", "/api/v1/sessions/"+id.String()+"/evidence", "", masterHdr())
+	if w.Code != http.StatusOK {
+		t.Fatalf("export: %d %s", w.Code, w.Body)
+	}
+	pack, err := evidence.Verify(w.Body.Bytes(), signer.PublicKey())
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if len(pack.Steps) != 1 {
+		t.Fatalf("steps: %+v", pack.Steps)
+	}
+	got := pack.Steps[0]
+	if got.ID != stepID.String() || got.CaseID != "CLM-1002" || got.Activity != "fetch invoice" || !got.Allowed {
+		t.Errorf("step: %+v", got)
+	}
+	if got.UsedAt == nil || got.UsedEffect != "fetch" || got.UsedBy != "master" || got.Host != "api.example.com" {
+		t.Errorf("spent step: %+v", got)
+	}
+	if strings.Contains(string(got.Args), "secret") {
+		t.Errorf("args leaked a credential: %s", got.Args)
 	}
 }

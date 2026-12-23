@@ -55,6 +55,9 @@ func (s *server) toolSSMGetParameter(ctx context.Context, args map[string]string
 }
 
 func (s *server) toolSSMPutParameter(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "ssm_put_parameter"); err != nil {
+		return mcpToolResult{}, err
+	}
 	client, err := s.ssmOrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -89,6 +92,9 @@ func (s *server) toolSSMPutParameter(ctx context.Context, args map[string]string
 }
 
 func (s *server) toolSSMDeleteParameter(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "ssm_delete_parameter"); err != nil {
+		return mcpToolResult{}, err
+	}
 	client, err := s.ssmOrErr()
 	if err != nil {
 		return mcpToolResult{}, err

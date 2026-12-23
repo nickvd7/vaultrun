@@ -2,7 +2,8 @@
 
 Status: **shipped**.
 
-An evidence pack is a signed record of everything one sandbox session did, made
+An evidence pack is a signed record of everything one sandbox session did, including
+the declared steps, made
 for someone who does not run your VaultRun server and should not have to trust
 it: an auditor, a regulator, a customer's security team.
 
@@ -18,6 +19,7 @@ detects a change to any byte.
 | `session` | Image, sandbox runtime (e.g. `runsc` for gVisor, from the signed `session.created` entry), network (off, allowlist, unrestricted), CPU/memory/timeout limits, creator, timestamps |
 | `runs` | Every command, oldest first: command, arguments, working directory, status, exit code, timing, stdout/stderr (up to 64 KiB each, marked when cut) and the SHA-256 of the **full** output |
 | `files` | Every workspace file at export time with size and SHA-256. Symlinks are listed, never followed |
+| `steps` | Declared business steps: case, activity, args, decision, and when the effect ran `used_at`, `used_effect`, `used_by`. A fetch step also records the host. Credentials are not in the pack |
 | `audit` | The session's audit entries with the server's verification result for each (`valid`, `invalid` with the reason, ...) at export time |
 | `notes` | What the pack leaves out (limits reached, workspace already removed) |
 
@@ -25,8 +27,8 @@ detects a change to any byte.
 scope as `GET /api/v1/audit`; the master key gets all of them. The pack records
 which (`audit.scope`), and the verifier says so.
 
-Limits per pack: 10,000 runs, 10,000 files, 50,000 audit entries (newest kept;
-noted in the pack when reached).
+Limits per pack: 10,000 runs, 10,000 files, 1,000 steps, 50,000 audit entries
+(newest kept; noted in the pack when reached).
 
 ## Setup
 

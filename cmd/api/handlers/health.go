@@ -105,5 +105,6 @@ func (hh *HealthHandler) Info(c *gin.Context) {
 			"enabled":     hh.h.evidenceSigner != nil,
 			"timestamped": hh.h.evidenceTSAURL != "",
 		},
+		"step_enforce": hh.h.stepEnforce(),
 	})
 }

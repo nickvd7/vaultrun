@@ -314,9 +314,15 @@ func newRouter(
 	authGroup.GET("/sessions/:id/verifications", verifyH.ListBySession)
 
 	// Business steps — declare a process step; the step policy allows or denies it
-	stepsH := handlers.NewStepsHandler(hub, steps.NewService(steps.NewPGRepo(db), ent.stepHook))
+	stepSvc := steps.NewService(steps.NewPGRepo(db), ent.stepHook)
+	hub.SetSteps(stepSvc)
+	stepsH := handlers.NewStepsHandler(hub, stepSvc)
 	authGroup.POST("/sessions/:id/steps", stepsH.Declare)
 	authGroup.GET("/sessions/:id/steps", stepsH.List)
+	authGroup.POST("/sessions/:id/steps/use", stepsH.Use)
+
+	fetchH := handlers.NewFetchHandler(hub)
+	authGroup.POST("/sessions/:id/fetch", fetchH.Fetch)
 
 	// Natural Language Policy endpoints — LLM-powered policy generation
 	nlPolicyH := handlers.NewNLPolicyHandler(hub)

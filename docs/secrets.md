@@ -1,6 +1,6 @@
 # Secrets Broker
 
-VaultRun supports four secrets backends, selected via `SECRETS_PROVIDER`.
+VaultRun supports five secrets backends, selected via `SECRETS_PROVIDER`.
 Secrets are resolved at run-time and injected as environment variables into
 container exec calls. The secret values themselves are not stored in the
 database or logged, and their exact values are redacted from command output
@@ -215,6 +215,27 @@ reach the metadata address.
 
 ---
 
+## Provider: `digitalocean` (DigitalOcean Secrets Manager)
+
+```
+SECRETS_PROVIDER=digitalocean
+SECRETS_DO_TOKEN=                 # or DIGITALOCEAN_TOKEN
+SECRETS_DO_REGION=nyc3
+SECRETS_DO_PREFIX=vaultrun/       # optional
+SECRETS_DO_FIELD=                 # optional; default "value", then the secret name
+```
+
+The token needs only `secret:read`. Secret name `"DB_PASSWORD"` is read with
+`GET /v2/security/secrets/{prefix}{name}?region=…`. The response `values`
+object supplies the field. See [digitalocean.md](digitalocean.md) for a
+Droplet layout that keeps this token on the API host.
+
+When `STEP_ENFORCE=true`, a run may not inject secrets into the sandbox.
+Call `POST /api/v1/sessions/:id/fetch` instead: the API attaches the secret
+to an allowed host and redacts it from the response.
+
+---
+
 ## What a key may request
 
 `GET /api/v1/whoami` returns the caller's secret allowlist by name, never
@@ -235,8 +256,8 @@ session, and `get_session` includes it.
 ## Rotating secrets
 
 No restart is required — the provider fetches secrets on every run request.
-Rotation in the backend (Vault lease renewal, a new AWS or Azure secret
-version) is transparent to VaultRun. The AppRole client token is refreshed
+Rotation in the backend (Vault lease renewal, a new AWS, Azure or DigitalOcean
+secret version) is transparent to VaultRun. The AppRole client token is refreshed
 on its own; that is separate from the secret value.
 
 ---

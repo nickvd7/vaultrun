@@ -47,7 +47,7 @@ func writePack(t *testing.T, dir string) (packFile, keyFile string) {
 			ID: "st1", CaseID: "INV-1", Seq: 1, Activity: "fetch invoice", Allowed: true,
 			UsedEffect: "fetch", Host: "api.example.com",
 		}},
-		Audit:   evidence.AuditRecord{Scope: evidence.AuditScopeAll, Signed: true, Entries: []evidence.AuditEntry{{ID: "a1", Action: "session.created", SigStatus: "valid"}}},
+		Audit: evidence.AuditRecord{Scope: evidence.AuditScopeAll, Signed: true, Entries: []evidence.AuditEntry{{ID: "a1", Action: "session.created", SigStatus: "valid"}}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ VaultRun lets AI agents safely execute code, query databases, call cloud APIs, a
 - [Editions](https://vaultrun.dev/#enterprise): Core, Team and Enterprise; evaluation, license, or sales (emails mail@030.dev)
 - [Enterprise one-pager](https://vaultrun.dev/enterprise.html): Procurement summary
 - [Use cases](https://vaultrun.dev/use-cases.html): Reference deployment patterns
+- [Verify controls](https://vaultrun.dev/verify.html): Frozen public record of the evaluator self-check
 - [GitHub repository](https://github.com/nickvd7/vaultrun): Source, issues, releases
 - [README](https://github.com/nickvd7/vaultrun/blob/main/README.md): Install, architecture, components
 - [Changelog](https://github.com/nickvd7/vaultrun/blob/main/CHANGELOG.md): Release history (latest: v0.6.0)
@@ -26,8 +27,8 @@ VaultRun lets AI agents safely execute code, query databases, call cloud APIs, a
 - [Flowd integration](https://github.com/nickvd7/vaultrun/blob/main/docs/flowd-integration.md): MCP bridge to local flowctl (opt-in)
 - [Local inference gateway](https://github.com/nickvd7/vaultrun/blob/main/docs/local-gateway.md): OpenAI-compat action plane for Ollama / LM Studio / vLLM (SSE final answer, mission capture, [client recipes](https://github.com/nickvd7/vaultrun/blob/main/examples/local-gateway/README.md))
 - [Verify checkpoints](https://github.com/nickvd7/vaultrun/blob/main/docs/features/verify-checkpoints.md): Post-run assertions (`exit_code_zero`, `stdout_contains`, `file_exists`)
-- [Verify controls](https://github.com/nickvd7/vaultrun/blob/main/docs/features/verify-controls.md): Frozen pos/neg suite certifying the evaluator
-- [Verify controls](https://github.com/nickvd7/vaultrun/blob/main/docs/features/verify-controls.md): Frozen pos/neg suite certifying the evaluator (v2 anti-shortcut)
+- [Verify controls](https://vaultrun.dev/verify.html): Frozen public record, suite vaultrun-verify-controls-v2
+- [Verify controls spec](https://github.com/nickvd7/vaultrun/blob/main/docs/features/verify-controls.md): Frozen pos/neg suite certifying the evaluator
 - [Agent plugin](https://github.com/nickvd7/vaultrun/blob/main/docs/plugin-publish.md): Cursor / Claude Code marketplace skill
 - [OpenAPI](https://github.com/nickvd7/vaultrun/blob/main/docs/openapi.yaml): REST API schema
 - [Roadmap](https://github.com/nickvd7/vaultrun/blob/main/docs/roadmap.md): Planned work

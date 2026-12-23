@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.6.0] — 2026-12-23
+
+**Upgrade notes:**
+
+- Rebuild and restart the API (`make up` or your production image). Migrations 025 and 026 add the step-policy tables.
+- Optional step policy: set `STEP_POLICY_URL` and `STEP_POLICY_SECRET`. Turn on `STEP_POLICY_VERIFY_RESPONSE=true` only when the policy signs answers with `X-VaultRun-Response-Signature`.
+- Optional audit rotation: set `AUDIT_HMAC_PREVIOUS_KEYS` to previous HMAC keys before changing `AUDIT_HMAC_KEY`.
+- Production profile: `make prod-env` then `make prod-up` starts a second stack (ports 18080, 13000, 18443). With OIDC or SAML set, `make prod-up` stops unless you pass `PROD_UP_COMMUNITY=1`.
+- On a non-Linux API host, set `VR_EXEC_BINARY` to a static Linux `cmd/vr-exec` so run timeouts still stop commands.
+- Python package `vaultrun-sdk` 0.6.0 matches this release.
+- Enterprise overlay code is unchanged. Rebuild the API against this core so step-policy hooks and the production profile land. Tag the private overlay `v0.6.0` if you keep release tags in sync.
+
 ### Security
 - **Step policy: replay protection and signed answers.** Signed step-policy requests carry a random `nonce`, so no two requests share a signature and a receiver can refuse one it has already seen. With `STEP_POLICY_VERIFY_RESPONSE=true` VaultRun also requires `X-VaultRun-Response-Signature` (HMAC over the request signature and the answer body) and denies the step without it, so a recorded or altered answer cannot pass for the decision on another step. Off by default; needs `STEP_POLICY_SECRET`. See [docs/features/step-policy.md](docs/features/step-policy.md).
 
@@ -22,6 +36,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Step policy**: agents declare business steps (`POST /api/v1/sessions/:id/steps`, MCP `declare_step` / `list_steps`). An external HTTP policy (`STEP_POLICY_URL`, HMAC-signed with `STEP_POLICY_SECRET`) sees the case history and allows or denies each step; it is fail-closed. Decisions are stored per case (migration 025) and written to the audit chain as `step.allowed` / `step.denied`. Enterprise overlays can supply their own `policy.StepHook`. See [docs/features/step-policy.md](docs/features/step-policy.md).
 - **Production profile.** `make prod-env` writes `.env.production` and an API certificate. `make prod-up` starts a second stack (ports 18080, 13000, 18443, 15432, 16379, its own workspace) so a quickstart on 3000 and 8080 keeps running. The API starts with the production checks on: `policy/production.rego`, TLS, a metrics token, a Redis password, an image allowlist and `MAX_WORKSPACE_MB`. `DOCKER_RUNTIME` is `runsc` when gVisor is installed, otherwise `runc`. Caddy serves the dashboard over HTTPS for SSO cookies. Postgres in this profile stays on the compose network without TLS. `deployments/vaultrun-backup.timer` is a nightly `make backup`. gVisor and an XFS workspace disk are still host steps (`make gvisor`, `make xfs-workspace`).
 - **Audit key rotation.** `AUDIT_HMAC_PREVIOUS_KEYS` (comma-separated) still verifies audit entries, checkpoints, cost metrics and the chain head signed with a previous key. New entries are signed with `AUDIT_HMAC_KEY`. On startup the chain head is re-signed with the current key when it matches a previous one.
+- **README demo.** An animated GIF after the tagline shows that AGENTS.md is a hint, not enforcement, with a link to the full MP4.
 
 ---
 
@@ -1006,6 +1021,7 @@ and enterprise SSO.
 - OpenAPI spec at `docs/openapi.yaml`
 - Architecture, security, configuration, and secrets documentation in `docs/`
 
+[0.6.0]: https://github.com/nickvd7/vaultrun/releases/tag/v0.6.0
 [0.5.5]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.5
 [0.5.4]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.4
 [0.5.3]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.3

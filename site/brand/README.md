@@ -11,3 +11,5 @@ enterprise overlay (`marketing/`), not in this public repository.
 | `apple-touch-icon.png` | iOS home screen |
 | `og.png` | Open Graph / link preview |
 | `lockup.png` | GitHub README header |
+| `agents-md-hint.gif` | Animated README demo (AGENTS.md hint vs runtime enforcement) |
+| `agents-md-hint.mp4` | Same demo as source MP4 (linked from README) |

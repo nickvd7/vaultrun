@@ -14,6 +14,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - `SECRETS_PROVIDER=digitalocean` reads DigitalOcean Secrets Manager (`secret:read`). See [docs/secrets.md](docs/secrets.md) and [docs/digitalocean.md](docs/digitalocean.md).
 - MCP tool `http_fetch` (75 tools; 81 with Flowd).
+- Evidence packs include declared steps: the decision, and when the effect ran, `used_at`, `used_effect` and `used_by`. A fetch step also records the host. Credentials stay out of the pack.
 - Droplet/Compose notes and DigitalOcean Action Gateway setup for `vaultrun-mcp` over HTTPS with a Bearer token.
 
 ---

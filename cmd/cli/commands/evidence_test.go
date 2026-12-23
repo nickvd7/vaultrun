@@ -43,6 +43,10 @@ func writePack(t *testing.T, dir string) (packFile, keyFile string) {
 		Session: evidence.Session{ID: "sess-1", Name: "invoice-agent", Image: "python:3.12-slim", Runtime: "runsc"},
 		Runs:    []evidence.Run{evidence.NewRun(evidence.Run{ID: "r1", Command: "python", Args: []string{"report.py"}, ExitCode: &exit}, "ok\n", "")},
 		Files:   []evidence.File{},
+		Steps: []evidence.Step{{
+			ID: "st1", CaseID: "INV-1", Seq: 1, Activity: "fetch invoice", Allowed: true,
+			UsedEffect: "fetch", Host: "api.example.com",
+		}},
 		Audit:   evidence.AuditRecord{Scope: evidence.AuditScopeAll, Signed: true, Entries: []evidence.AuditEntry{{ID: "a1", Action: "session.created", SigStatus: "valid"}}},
 	})
 	if err != nil {
@@ -67,7 +71,7 @@ func TestEvidenceVerifyCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v\n%s", err, out)
 	}
-	for _, want := range []string{"VALID signature", `"invoice-agent"`, "runtime runsc", "exit 0   python report.py", "no external timestamp"} {
+	for _, want := range []string{"VALID signature", `"invoice-agent"`, "runtime runsc", "exit 0   python report.py", "no external timestamp", "Steps     1 (0 spent)", "INV-1  allowed  fetch invoice"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

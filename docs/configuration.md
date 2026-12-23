@@ -245,6 +245,7 @@ At the per-actor session limit the API answers 429.
 | `MAX_SESSION_MEMORY_MB` | `8192` | Maximum RAM in megabytes per session |
 | `MAX_SESSION_TIMEOUT_SEC` | `86400` | Maximum run `timeout_seconds` (86400 = 24 h) |
 | `MAX_SESSIONS_PER_ACTOR` | `20` | Maximum concurrent sessions per API key actor. `0` = unlimited. |
+| `MAX_STEPS_ONLY_SESSIONS_PER_ACTOR` | `10000` | Maximum open `steps_only` sessions (no container) per API key actor. `0` = unlimited. |
 
 ---
 

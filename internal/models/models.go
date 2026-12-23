@@ -177,6 +177,9 @@ type Session struct {
 	UpdatedAt     time.Time  `db:"updated_at"       json:"updated_at"`
 	StoppedAt     *time.Time `db:"stopped_at"       json:"stopped_at,omitempty"`
 	OrgID         *uuid.UUID `db:"org_id"           json:"org_id,omitempty"`
+	// StepsOnly sessions have no container: they only record business steps
+	// (step policy) and files, and idle cleanup does not stop them (migration 027).
+	StepsOnly bool `db:"steps_only" json:"steps_only,omitempty"`
 
 	// Session Replay (migration 011). Checkpoints are only recorded when
 	// ReplayEnabled is true.

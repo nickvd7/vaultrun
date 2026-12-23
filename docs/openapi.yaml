@@ -80,6 +80,7 @@ components:
           example: { project: "demo", env: "dev" }
         created_at:  { type: string, format: date-time }
         stopped_at:  { type: string, format: date-time, nullable: true }
+        steps_only:  { type: boolean, description: "No container: only declared steps and files" }
 
     CreateSessionRequest:
       type: object
@@ -90,6 +91,7 @@ components:
         cpu_limit:        { type: number, format: double, default: 1.0 }
         memory_limit_mb:  { type: integer, default: 512 }
         timeout_seconds:  { type: integer, default: 300 }
+        steps_only:       { type: boolean, default: false, description: "Create a session without a container, for declaring business steps. Only name, labels and org_id may be set with it." }
         labels:
           type: object
           additionalProperties: { type: string }

@@ -70,3 +70,13 @@ func TestNewAWSProvider(t *testing.T) {
 		t.Errorf("want aws provider, got %q", p.Name())
 	}
 }
+
+func TestNewDOProvider(t *testing.T) {
+	t.Setenv("SECRETS_PROVIDER", "digitalocean")
+	t.Setenv("DIGITALOCEAN_TOKEN", "tok")
+	t.Setenv("SECRETS_DO_REGION", "nyc3")
+	p := secrets.New()
+	if p.Name() != "digitalocean" {
+		t.Errorf("want digitalocean provider, got %q", p.Name())
+	}
+}

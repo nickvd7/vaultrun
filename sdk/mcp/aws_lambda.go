@@ -48,6 +48,9 @@ func (s *server) toolLambdaListFunctions(ctx context.Context) (mcpToolResult, er
 }
 
 func (s *server) toolLambdaInvoke(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "lambda_invoke"); err != nil {
+		return mcpToolResult{}, err
+	}
 	client, err := s.lambdaOrErr()
 	if err != nil {
 		return mcpToolResult{}, err

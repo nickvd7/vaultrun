@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+- **Steps are spent on the effect.** With `STEP_ENFORCE=true`, a run, file write or fetch needs an unused allowed `step_id` whose case and args match. The step is marked used once. MCP tools that bypass the API spend the step through `POST /sessions/:id/steps/use`. Off by default. See [docs/features/step-policy.md](docs/features/step-policy.md).
+- **Fetch keeps the credential in the API.** `POST /sessions/:id/fetch` calls an HTTPS URL whose host is in the session `allowed_hosts`, attaches a named secret, and redacts it from the response. With `STEP_ENFORCE`, runs may not inject secrets into the sandbox.
+
+### Added
+- `SECRETS_PROVIDER=digitalocean` reads DigitalOcean Secrets Manager (`secret:read`). See [docs/secrets.md](docs/secrets.md) and [docs/digitalocean.md](docs/digitalocean.md).
+- MCP tool `http_fetch` (75 tools; 81 with Flowd).
+- Droplet/Compose notes and DigitalOcean Action Gateway setup for `vaultrun-mcp` over HTTPS with a Bearer token.
+
 ---
 
 ## [0.6.0] — 2026-12-23

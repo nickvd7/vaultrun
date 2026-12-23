@@ -190,6 +190,36 @@ type RunRequest struct {
 	Env            map[string]string `json:"env,omitempty"`
 	WorkingDir     string            `json:"working_dir,omitempty"`
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	StepID         string            `json:"step_id,omitempty"`
+	CaseID         string            `json:"case_id,omitempty"`
+	StepArgs       map[string]any    `json:"step_args,omitempty"`
+}
+
+type stepTicket struct {
+	StepID   string
+	CaseID   string
+	StepArgs map[string]any
+}
+
+type mcpTicketKey struct{}
+
+func withStepTicketMCP(ctx context.Context, t stepTicket) context.Context {
+	return context.WithValue(ctx, mcpTicketKey{}, t)
+}
+
+func ticketFromContextMCP(ctx context.Context) stepTicket {
+	t, _ := ctx.Value(mcpTicketKey{}).(stepTicket)
+	return t
+}
+
+func ticketFromArgs(args map[string]string) (stepTicket, error) {
+	t := stepTicket{StepID: strings.TrimSpace(args["step_id"]), CaseID: strings.TrimSpace(args["case_id"])}
+	if v := strings.TrimSpace(args["step_args_json"]); v != "" {
+		if err := json.Unmarshal([]byte(v), &t.StepArgs); err != nil {
+			return t, fmt.Errorf("step_args_json must be a JSON object: %w", err)
+		}
+	}
+	return t, nil
 }
 
 func (c *vaultRunClient) RunCommand(ctx context.Context, sessionID string, req RunRequest) (*Run, error) {
@@ -210,7 +240,7 @@ func (c *vaultRunClient) GetRun(ctx context.Context, runID string) (*Run, error)
 
 // ── Files ─────────────────────────────────────────────────────────────────────
 
-func (c *vaultRunClient) UploadFile(ctx context.Context, sessionID, destPath, content string) (*FileEntry, error) {
+func (c *vaultRunClient) UploadFile(ctx context.Context, sessionID, destPath, content string, ticket stepTicket) (*FileEntry, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 
@@ -223,6 +253,17 @@ func (c *vaultRunClient) UploadFile(ctx context.Context, sessionID, destPath, co
 	}
 	if err := mw.WriteField("path", destPath); err != nil {
 		return nil, err
+	}
+	if ticket.StepID != "" {
+		_ = mw.WriteField("step_id", ticket.StepID)
+	}
+	if ticket.CaseID != "" {
+		_ = mw.WriteField("case_id", ticket.CaseID)
+	}
+	if ticket.StepArgs != nil {
+		if b, err := json.Marshal(ticket.StepArgs); err == nil {
+			_ = mw.WriteField("step_args", string(b))
+		}
 	}
 	mw.Close()
 
@@ -310,6 +351,19 @@ func (c *vaultRunClient) DeleteFile(ctx context.Context, sessionID, filePath str
 		escapedSegments[i] = url.PathEscape(s)
 	}
 	path := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/files/" + strings.Join(escapedSegments, "/")
+	if ticket := ticketFromContextMCP(ctx); ticket.StepID != "" {
+		q := url.Values{}
+		q.Set("step_id", ticket.StepID)
+		if ticket.CaseID != "" {
+			q.Set("case_id", ticket.CaseID)
+		}
+		if ticket.StepArgs != nil {
+			if b, err := json.Marshal(ticket.StepArgs); err == nil {
+				q.Set("step_args", string(b))
+			}
+		}
+		path += "?" + q.Encode()
+	}
 	return c.doJSON(ctx, http.MethodDelete, path, nil, nil)
 }
 
@@ -429,6 +483,28 @@ type ContainerStats struct {
 	MemoryLimitBytes uint64  `json:"memory_limit_bytes"`
 	NetworkRxBytes   uint64  `json:"network_rx_bytes"`
 	NetworkTxBytes   uint64  `json:"network_tx_bytes"`
+}
+
+func (c *vaultRunClient) UseStep(ctx context.Context, sessionID string, ticket stepTicket, effect string) error {
+	body := map[string]any{"effect": effect}
+	if ticket.StepID != "" {
+		body["step_id"] = ticket.StepID
+	}
+	if ticket.CaseID != "" {
+		body["case_id"] = ticket.CaseID
+	}
+	if ticket.StepArgs != nil {
+		body["step_args"] = ticket.StepArgs
+	}
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(sessionID)+"/steps/use", body, nil)
+}
+
+func (c *vaultRunClient) Fetch(ctx context.Context, sessionID string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(sessionID)+"/fetch", body, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *vaultRunClient) ListImages(ctx context.Context) ([]DockerImage, error) {

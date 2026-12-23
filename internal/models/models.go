@@ -73,6 +73,10 @@ const (
 	ActionStepAllowed          = "step.allowed"
 	ActionStepDenied           = "step.denied"
 	ActionStepApprovalRequired = "step.approval_required"
+	ActionStepUsed             = "step.used"
+	ActionStepRequired         = "step.required"
+	ActionFetchCompleted       = "fetch.completed"
+	ActionFetchDenied          = "fetch.denied"
 
 	// Multi-agent collaboration actions
 	ActionAgentJoined          = "agent.joined"

@@ -11,6 +11,7 @@
 //   - "vault" — HashiCorp Vault KV v2 via HTTP API
 //   - "aws"   — AWS Secrets Manager via HTTP API (SigV4 signed)
 //   - "azure" — Azure Key Vault via HTTP API
+//   - "digitalocean" — DigitalOcean Secrets Manager via HTTP API
 package secrets
 
 import (
@@ -333,6 +334,7 @@ func awsSecretError(name string, status int, body []byte) error {
 //   - "vault" → VaultProvider (VAULT_ADDR plus a token or AppRole)
 //   - "aws"   → AWSProvider (access keys, or the instance role via IMDSv2)
 //   - "azure" → AzureProvider (Key Vault; service principal or managed identity)
+//   - "digitalocean" → DOProvider (Secrets Manager; token with secret:read)
 //   - ""/"env"→ EnvProvider (default; no external dependencies)
 func New() Provider {
 	switch strings.ToLower(os.Getenv("SECRETS_PROVIDER")) {
@@ -363,6 +365,17 @@ func New() Provider {
 			TenantID:     os.Getenv("AZURE_TENANT_ID"),
 			ClientID:     os.Getenv("AZURE_CLIENT_ID"),
 			ClientSecret: os.Getenv("AZURE_CLIENT_SECRET"),
+		})
+	case "digitalocean":
+		token := os.Getenv("SECRETS_DO_TOKEN")
+		if token == "" {
+			token = os.Getenv("DIGITALOCEAN_TOKEN")
+		}
+		return NewDOProvider(DOConfig{
+			Token:  token,
+			Region: os.Getenv("SECRETS_DO_REGION"),
+			Prefix: os.Getenv("SECRETS_DO_PREFIX"),
+			Field:  os.Getenv("SECRETS_DO_FIELD"),
 		})
 	default:
 		return &EnvProvider{}

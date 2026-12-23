@@ -2,10 +2,12 @@ package steps_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -59,6 +61,35 @@ func (m *memRepo) List(_ context.Context, sessionID uuid.UUID, caseID string, li
 		}
 	}
 	return out, nil
+}
+
+func (m *memRepo) Get(_ context.Context, sessionID, stepID uuid.UUID) (*steps.Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.recs {
+		if m.recs[i].SessionID == sessionID && m.recs[i].ID == stepID {
+			rec := m.recs[i]
+			return &rec, nil
+		}
+	}
+	return nil, sql.ErrNoRows
+}
+
+func (m *memRepo) Consume(_ context.Context, sessionID, stepID uuid.UUID, effect, actor string) (*steps.Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.recs {
+		r := &m.recs[i]
+		if r.SessionID == sessionID && r.ID == stepID && r.Allowed && !r.ApprovalRequired && r.UsedAt == nil {
+			now := time.Now().UTC()
+			r.UsedAt = &now
+			r.UsedEffect = effect
+			r.UsedBy = actor
+			rec := *r
+			return &rec, nil
+		}
+	}
+	return nil, sql.ErrNoRows
 }
 
 // orderHook allows activities only in a fixed order — a stand-in for a

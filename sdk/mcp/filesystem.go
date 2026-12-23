@@ -115,6 +115,9 @@ func (s *server) toolFsReadFile(ctx context.Context, args map[string]string) (mc
 }
 
 func (s *server) toolFsWriteFile(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "fs_write_file"); err != nil {
+		return mcpToolResult{}, err
+	}
 	path := args["path"]
 	content := args["content"]
 
@@ -171,6 +174,9 @@ func (s *server) toolFsListDir(ctx context.Context, args map[string]string) (mcp
 }
 
 func (s *server) toolFsDeleteFile(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "fs_delete_file"); err != nil {
+		return mcpToolResult{}, err
+	}
 	path := args["path"]
 	resolved, err := s.fsConfig.checkFSAccess(path)
 	if err != nil {

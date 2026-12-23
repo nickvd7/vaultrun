@@ -299,12 +299,16 @@ class Client:
         working_dir: str = "",
         timeout_seconds: int = 30,
         secrets: list[str] | None = None,
+        step_id: str = "",
+        case_id: str = "",
+        step_args: dict[str, Any] | None = None,
     ) -> Run:
         """Execute a command inside a session and return the result (blocking).
 
         ``command`` is the executable only; arguments go in ``args`` (nothing is
         run through a shell). ``secrets`` names secrets to inject as environment
         variables; the API key must be allowed to use them.
+        ``step_id`` spends an unused allowed business step when STEP_ENFORCE is on.
         """
         body: dict[str, Any] = {
             "command": command,
@@ -318,6 +322,12 @@ class Client:
 
         if secrets:
             body["secrets"] = secrets
+        if step_id:
+            body["step_id"] = step_id
+        if case_id:
+            body["case_id"] = case_id
+        if step_args is not None:
+            body["step_args"] = step_args
 
         data = self._post(f"/api/v1/sessions/{session_id}/run", body)
         return self._parse_run(data)
@@ -333,6 +343,9 @@ class Client:
         timeout_seconds: int = 30,
         callback_url: str = "",
         secrets: list[str] | None = None,
+        step_id: str = "",
+        case_id: str = "",
+        step_args: dict[str, Any] | None = None,
     ) -> AsyncRunResult:
         """Submit a command for non-blocking (async) execution.
 
@@ -352,6 +365,12 @@ class Client:
             body["callback_url"] = callback_url
         if secrets:
             body["secrets"] = secrets
+        if step_id:
+            body["step_id"] = step_id
+        if case_id:
+            body["case_id"] = case_id
+        if step_args is not None:
+            body["step_args"] = step_args
 
         data = self._post(f"/api/v1/sessions/{session_id}/run/async", body)
         return AsyncRunResult(
@@ -430,6 +449,10 @@ class Client:
         session_id: str,
         remote_path: str,
         content: IO[bytes] | bytes | str | Path,
+        *,
+        step_id: str = "",
+        case_id: str = "",
+        step_args: dict[str, Any] | None = None,
     ) -> File:
         """Upload a file to a session workspace."""
         if isinstance(content, (str, Path)):
@@ -438,7 +461,13 @@ class Client:
             content = io.BytesIO(content)
 
         files = {"file": (Path(remote_path).name, content)}
-        data_fields = {"path": remote_path}
+        data_fields: dict[str, str] = {"path": remote_path}
+        if step_id:
+            data_fields["step_id"] = step_id
+        if case_id:
+            data_fields["case_id"] = case_id
+        if step_args is not None:
+            data_fields["step_args"] = json.dumps(step_args)
 
         resp = self._session.post(
             self.base_url + f"/api/v1/sessions/{session_id}/files",
@@ -448,6 +477,56 @@ class Client:
         )
         self._raise_for_status(resp)
         return self._parse_file(resp.json())
+
+    def fetch(
+        self,
+        session_id: str,
+        url: str,
+        *,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
+        body: str = "",
+        secret: str = "",
+        secret_header: str = "",
+        secret_prefix: str = "",
+        step_id: str = "",
+        case_id: str = "",
+        step_args: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Ask the API to call an HTTPS URL. The named secret stays on the API."""
+        payload: dict[str, Any] = {"url": url, "method": method, "body": body}
+        if headers:
+            payload["headers"] = headers
+        if secret:
+            payload["secret"] = secret
+        if secret_header:
+            payload["secret_header"] = secret_header
+        if secret_prefix:
+            payload["secret_prefix"] = secret_prefix
+        if step_id:
+            payload["step_id"] = step_id
+        if case_id:
+            payload["case_id"] = case_id
+        if step_args is not None:
+            payload["step_args"] = step_args
+        return self._post(f"/api/v1/sessions/{session_id}/fetch", payload)
+
+    def use_step(
+        self,
+        session_id: str,
+        step_id: str,
+        *,
+        effect: str = "use",
+        case_id: str = "",
+        step_args: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Spend an unused allowed step on a named effect."""
+        payload: dict[str, Any] = {"step_id": step_id, "effect": effect}
+        if case_id:
+            payload["case_id"] = case_id
+        if step_args is not None:
+            payload["step_args"] = step_args
+        return self._post(f"/api/v1/sessions/{session_id}/steps/use", payload)
 
     def download_file(self, session_id: str, remote_path: str) -> bytes:
         """Download a single file from a session workspace."""

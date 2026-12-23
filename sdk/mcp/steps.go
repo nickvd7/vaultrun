@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -43,6 +44,28 @@ func stepsToolDefinitions() []mcpTool {
 					},
 				},
 				Required: []string{"session_id", "activity"},
+			},
+		},
+		{
+			Name: "http_fetch",
+			Description: "Call an HTTPS URL from the VaultRun API, not from the sandbox. " +
+				"The host must be in the session allowed_hosts. A named secret is attached by the API " +
+				"and redacted from the response. Spends step_id when STEP_ENFORCE is on.",
+			InputSchema: inputSchema{
+				Type: "object",
+				Properties: map[string]schemaProp{
+					"session_id":     {Type: "string", Description: "Session ID."},
+					"url":            {Type: "string", Description: "HTTPS URL to call."},
+					"method":         {Type: "string", Description: "HTTP method. Default GET."},
+					"body":           {Type: "string", Description: "Request body."},
+					"headers_json":   {Type: "string", Description: "JSON object of request headers."},
+					"secret":         {Type: "string", Description: "Secret name the API attaches; never returned."},
+					"secret_header":  {Type: "string", Description: "Header for the secret. Default Authorization Bearer."},
+					"step_id":        {Type: "string", Description: "Allowed unused step to spend. Required when STEP_ENFORCE is on."},
+					"case_id":        {Type: "string", Description: "Case id that must match the step."},
+					"step_args_json": {Type: "string", Description: "JSON object that must match the step args."},
+				},
+				Required: []string{"session_id", "url"},
 			},
 		},
 		{
@@ -112,6 +135,65 @@ func (s *server) toolDeclareStep(ctx context.Context, args map[string]string) (m
 		return r, nil
 	}
 	return textResult(fmt.Sprintf("declare_step: ALLOWED\n%s", pretty)), nil
+}
+
+func (s *server) consumeMCPStep(ctx context.Context, args map[string]string, effect string) error {
+	sessionID := strings.TrimSpace(args["session_id"])
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(os.Getenv("MCP_STEP_SESSION_ID"))
+	}
+	ticket, err := ticketFromArgs(args)
+	if err != nil {
+		return err
+	}
+	if ticket.StepID == "" && os.Getenv("MCP_REQUIRE_STEP") != "true" {
+		return nil
+	}
+	if sessionID == "" || ticket.StepID == "" {
+		return fmt.Errorf("session_id and step_id are required to spend a step")
+	}
+	return s.client.UseStep(ctx, sessionID, ticket, effect)
+}
+
+func (s *server) toolHTTPFetch(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	sessionID := strings.TrimSpace(args["session_id"])
+	rawURL := strings.TrimSpace(args["url"])
+	if sessionID == "" || rawURL == "" {
+		return mcpToolResult{}, fmt.Errorf("session_id and url are required")
+	}
+	ticket, err := ticketFromArgs(args)
+	if err != nil {
+		return mcpToolResult{}, err
+	}
+	body := map[string]any{"url": rawURL, "method": coalesce(args["method"], "GET"), "body": args["body"]}
+	if ticket.StepID != "" {
+		body["step_id"] = ticket.StepID
+	}
+	if ticket.CaseID != "" {
+		body["case_id"] = ticket.CaseID
+	}
+	if ticket.StepArgs != nil {
+		body["step_args"] = ticket.StepArgs
+	}
+	if v := strings.TrimSpace(args["secret"]); v != "" {
+		body["secret"] = v
+	}
+	if v := strings.TrimSpace(args["secret_header"]); v != "" {
+		body["secret_header"] = v
+	}
+	if v := args["headers_json"]; v != "" {
+		var h map[string]string
+		if err := json.Unmarshal([]byte(v), &h); err != nil {
+			return mcpToolResult{}, fmt.Errorf("headers_json must be a JSON object: %w", err)
+		}
+		body["headers"] = h
+	}
+	out, err := s.client.Fetch(ctx, sessionID, body)
+	if err != nil {
+		return mcpToolResult{}, err
+	}
+	pretty, _ := json.MarshalIndent(out, "", "  ")
+	return textResult(string(pretty)), nil
 }
 
 func (s *server) toolListSteps(ctx context.Context, args map[string]string) (mcpToolResult, error) {

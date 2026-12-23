@@ -32,7 +32,10 @@ func vaultRunToolDefs() []ToolDef {
 					"properties":{
 						"command":{"type":"string","description":"Executable to run (e.g. python)"},
 						"args":{"type":"array","items":{"type":"string"},"description":"Arguments (no shell expansion)"},
-						"timeout_seconds":{"type":"integer","description":"Optional timeout in seconds"}
+						"timeout_seconds":{"type":"integer","description":"Optional timeout in seconds"},
+						"step_id":{"type":"string","description":"Allowed unused step to spend. Required when STEP_ENFORCE is on."},
+						"case_id":{"type":"string"},
+						"step_args":{"type":"object"}
 					},
 					"required":["command"],
 					"additionalProperties":false
@@ -48,7 +51,10 @@ func vaultRunToolDefs() []ToolDef {
 					"type":"object",
 					"properties":{
 						"path":{"type":"string","description":"Relative workspace path"},
-						"content":{"type":"string","description":"File contents"}
+						"content":{"type":"string","description":"File contents"},
+						"step_id":{"type":"string","description":"Allowed unused step to spend. Required when STEP_ENFORCE is on."},
+						"case_id":{"type":"string"},
+						"step_args":{"type":"object"}
 					},
 					"required":["path","content"],
 					"additionalProperties":false
@@ -148,14 +154,20 @@ func isSafeClientToolName(name string) bool {
 }
 
 type runCommandArgs struct {
-	Command        string   `json:"command"`
-	Args           []string `json:"args"`
-	TimeoutSeconds int      `json:"timeout_seconds"`
+	Command        string         `json:"command"`
+	Args           []string       `json:"args"`
+	TimeoutSeconds int            `json:"timeout_seconds"`
+	StepID         string         `json:"step_id"`
+	CaseID         string         `json:"case_id"`
+	StepArgs       map[string]any `json:"step_args"`
 }
 
 type writeFileArgs struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Path     string         `json:"path"`
+	Content  string         `json:"content"`
+	StepID   string         `json:"step_id"`
+	CaseID   string         `json:"case_id"`
+	StepArgs map[string]any `json:"step_args"`
 }
 
 type readFileArgs struct {
@@ -193,6 +205,9 @@ func (g *Gateway) executeTool(ctx context.Context, sessionID, name, argumentsJSO
 			Command:        args.Command,
 			Args:           args.Args,
 			TimeoutSeconds: timeout,
+			StepTicket: vaultrun.StepTicket{
+				StepID: args.StepID, CaseID: args.CaseID, StepArgs: args.StepArgs,
+			},
 		})
 		if err != nil {
 			return "", err
@@ -214,7 +229,9 @@ func (g *Gateway) executeTool(ctx context.Context, sessionID, name, argumentsJSO
 		if !utf8Safe(args.Content) {
 			return "", fmt.Errorf("file content must be valid UTF-8")
 		}
-		f, err := g.vr.UploadFile(ctx, sessionID, p, bytes.NewReader([]byte(args.Content)))
+		f, err := g.vr.UploadFile(vaultrun.WithStepTicket(ctx, vaultrun.StepTicket{
+			StepID: args.StepID, CaseID: args.CaseID, StepArgs: args.StepArgs,
+		}), sessionID, p, bytes.NewReader([]byte(args.Content)))
 		if err != nil {
 			return "", err
 		}
@@ -322,11 +339,11 @@ func formatRunResult(run *vaultrun.Run, maxBytes int) string {
 		exit = *run.ExitCode
 	}
 	payload := map[string]any{
-		"run_id":          run.ID,
-		"status":          run.Status,
-		"exit_code":       exit,
-		"stdout":          stdout,
-		"stderr":          stderr,
+		"run_id":           run.ID,
+		"status":           run.Status,
+		"exit_code":        exit,
+		"stdout":           stdout,
+		"stderr":           stderr,
 		"stdout_truncated": stdoutTrunc || run.OutputTruncated,
 		"stderr_truncated": stderrTrunc,
 	}

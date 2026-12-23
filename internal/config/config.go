@@ -134,6 +134,10 @@ type AuthConfig struct {
 	StepPolicyTimeoutMs int    // STEP_POLICY_TIMEOUT_MS (default 2000)
 	// STEP_POLICY_VERIFY_RESPONSE: deny unless the answer is signed for this request.
 	StepPolicyVerifyResponse bool
+	// STEP_ENFORCE: runs, file writes and fetches need an unused allowed step_id.
+	StepEnforce bool
+	// STEP_TTL_SECONDS: unused allowed steps older than this cannot be consumed. 0 = no expiry.
+	StepTTLSeconds int
 }
 
 // SSOConfig holds configuration for OIDC and SAML SSO providers.
@@ -321,6 +325,8 @@ func Load() (*Config, error) {
 				return v
 			}(),
 			StepPolicyVerifyResponse: func() bool { v, _ := strconv.ParseBool(getEnv("STEP_POLICY_VERIFY_RESPONSE", "false")); return v }(),
+			StepEnforce:              func() bool { v, _ := strconv.ParseBool(getEnv("STEP_ENFORCE", "false")); return v }(),
+			StepTTLSeconds:           envNonNegInt("STEP_TTL_SECONDS", 0),
 		},
 		SSO: func() SSOConfig {
 			oidcIssuer := getEnv("OIDC_ISSUER_URL", "")

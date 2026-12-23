@@ -34,6 +34,12 @@ const (
 // ErrInvalid wraps validation failures (safe to show to the caller).
 var ErrInvalid = errors.New("invalid step")
 
+// ErrRequired means STEP_ENFORCE is on and the caller sent no step_id.
+var ErrRequired = errors.New("step_id is required")
+
+// ErrNotUsable means the step cannot be consumed (missing, denied, already used, mismatch).
+var ErrNotUsable = errors.New("step cannot be used")
+
 // Record is one stored declaration and its decision.
 type Record struct {
 	ID        uuid.UUID       `db:"id" json:"id"`
@@ -49,6 +55,9 @@ type Record struct {
 	Details          json.RawMessage `db:"details" json:"details,omitempty"`
 	Actor            string          `db:"actor" json:"actor,omitempty"`
 	CreatedAt        time.Time       `db:"created_at" json:"created_at"`
+	UsedAt           *time.Time      `db:"used_at" json:"used_at,omitempty"`
+	UsedEffect       string          `db:"used_effect" json:"used_effect,omitempty"`
+	UsedBy           string          `db:"used_by" json:"used_by,omitempty"`
 }
 
 // Declaration is what a caller asks for.
@@ -73,6 +82,8 @@ type Repo interface {
 	Declare(ctx context.Context, sessionID uuid.UUID, caseID string,
 		decide func(history []string) (*Record, error)) (*Record, []string, error)
 	List(ctx context.Context, sessionID uuid.UUID, caseID string, limit int) ([]Record, error)
+	Get(ctx context.Context, sessionID, stepID uuid.UUID) (*Record, error)
+	Consume(ctx context.Context, sessionID, stepID uuid.UUID, effect, actor string) (*Record, error)
 }
 
 // Service ties a Repo to a StepHook.
@@ -167,6 +178,11 @@ func (s *Service) Declare(ctx context.Context, d Declaration) (*Result, error) {
 		return nil, err
 	}
 	return &Result{Record: rec, History: history}, nil
+}
+
+// Get returns one step of this session.
+func (s *Service) Get(ctx context.Context, sessionID, stepID uuid.UUID) (*Record, error) {
+	return s.repo.Get(ctx, sessionID, stepID)
 }
 
 // List returns declarations for a session, optionally one case, oldest first.

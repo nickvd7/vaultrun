@@ -134,6 +134,13 @@ components:
           additionalProperties: { type: string }
         working_dir:      { type: string, example: "/workspace" }
         timeout_seconds:  { type: integer, default: 30 }
+        secrets:
+          type: array
+          items: { type: string }
+          description: Secret names to inject. Refused when STEP_ENFORCE is on; use /fetch instead.
+        step_id:          { type: string, format: uuid, description: Unused allowed step to spend. Required when STEP_ENFORCE is on. }
+        case_id:          { type: string }
+        step_args:        { type: object, additionalProperties: true }
 
     AsyncRunRequest:
       allOf:
@@ -661,6 +668,9 @@ paths:
                 path:
                   type: string
                   description: "Destination path in the workspace, e.g. script.py"
+                step_id: { type: string, format: uuid }
+                case_id: { type: string }
+                step_args: { type: string, description: JSON object matching the step args }
       responses:
         "200":
           description: File uploaded
@@ -741,10 +751,107 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: step_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: case_id
+          in: query
+          schema: { type: string }
+        - name: step_args
+          in: query
+          schema: { type: string }
       responses:
         "204": { description: File deleted }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "404": { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/sessions/{id}/steps:
+    post:
+      tags: [sessions]
+      summary: Declare a business step
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [activity]
+              properties:
+                activity: { type: string }
+                case_id: { type: string }
+                args: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Step allowed }
+        "403": { description: Step denied or waiting for approval }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+    get:
+      tags: [sessions]
+      summary: List declared steps
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+        - name: case_id
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200": { description: OK }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/sessions/{id}/steps/use:
+    post:
+      tags: [sessions]
+      summary: Spend an unused allowed step
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                step_id: { type: string, format: uuid }
+                case_id: { type: string }
+                step_args: { type: object, additionalProperties: true }
+                effect: { type: string }
+      responses:
+        "200": { description: Step spent, or no-op when enforcement is off and no step_id was sent }
+        "403": { description: Step required or not usable }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/sessions/{id}/fetch:
+    post:
+      tags: [sessions]
+      summary: Call an HTTPS URL from the API
+      description: Host must be in the session allowed_hosts. A named secret is attached by the API and redacted from the response.
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+                method: { type: string }
+                headers: { type: object, additionalProperties: { type: string } }
+                body: { type: string }
+                secret: { type: string }
+                secret_header: { type: string }
+                secret_prefix: { type: string }
+                step_id: { type: string, format: uuid }
+                case_id: { type: string }
+                step_args: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Upstream response with secrets redacted }
+        "403": { description: Host denied, step required, or step not usable }
+        "401": { $ref: '#/components/responses/Unauthorized' }
 
   # ── Audit ──────────────────────────────────────────────────────────────────
   /api/v1/audit:

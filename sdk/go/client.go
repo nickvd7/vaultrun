@@ -189,6 +189,37 @@ func (c *Client) UpdateSessionLabels(ctx context.Context, sessionID string, labe
 		map[string]interface{}{"labels": labels}, nil)
 }
 
+// StepTicket spends one unused allowed business step on a run, file write or fetch.
+type StepTicket struct {
+	StepID   string
+	CaseID   string
+	StepArgs map[string]any
+}
+
+type stepTicketKey struct{}
+
+// WithStepTicket attaches a step ticket to ctx for UploadFile.
+func WithStepTicket(ctx context.Context, t StepTicket) context.Context {
+	return context.WithValue(ctx, stepTicketKey{}, t)
+}
+
+func ticketFromContext(ctx context.Context) StepTicket {
+	t, _ := ctx.Value(stepTicketKey{}).(StepTicket)
+	return t
+}
+
+func (t StepTicket) apply(body map[string]interface{}) {
+	if t.StepID != "" {
+		body["step_id"] = t.StepID
+	}
+	if t.CaseID != "" {
+		body["case_id"] = t.CaseID
+	}
+	if t.StepArgs != nil {
+		body["step_args"] = t.StepArgs
+	}
+}
+
 // RunOptions configures a command execution.
 type RunOptions struct {
 	Command        string
@@ -199,6 +230,7 @@ type RunOptions struct {
 	// Secrets names secrets to inject as environment variables; the API key
 	// must be allowed to use them.
 	Secrets []string
+	StepTicket
 }
 
 // Run executes a command inside a session and waits for the result.
@@ -217,6 +249,7 @@ func (c *Client) Run(ctx context.Context, sessionID string, opts RunOptions) (*R
 	if len(opts.Secrets) > 0 {
 		body["secrets"] = opts.Secrets
 	}
+	opts.StepTicket.apply(body)
 
 	var r Run
 	if err := c.do(ctx, "POST", "/api/v1/sessions/"+sessionID+"/run", body, &r); err != nil {
@@ -257,6 +290,7 @@ func (c *Client) RunAsync(ctx context.Context, sessionID string, opts AsyncRunOp
 	if len(opts.Secrets) > 0 {
 		body["secrets"] = opts.Secrets
 	}
+	opts.StepTicket.apply(body)
 	if opts.CallbackURL != "" {
 		body["callback_url"] = opts.CallbackURL
 	}
@@ -301,6 +335,19 @@ func (c *Client) UploadFile(ctx context.Context, sessionID, remotePath string, c
 		if err := mw.WriteField("path", remotePath); err != nil {
 			errCh <- err
 			return
+		}
+		if t := ticketFromContext(ctx); t.StepID != "" || t.CaseID != "" || t.StepArgs != nil {
+			if t.StepID != "" {
+				_ = mw.WriteField("step_id", t.StepID)
+			}
+			if t.CaseID != "" {
+				_ = mw.WriteField("case_id", t.CaseID)
+			}
+			if t.StepArgs != nil {
+				if b, err := json.Marshal(t.StepArgs); err == nil {
+					_ = mw.WriteField("step_args", string(b))
+				}
+			}
 		}
 
 		fw, err := mw.CreateFormFile("file", filepath.Base(remotePath))
@@ -436,7 +483,76 @@ func (c *Client) ListFiles(ctx context.Context, sessionID string) ([]*File, erro
 // DeleteFile removes a file from a session workspace.
 func (c *Client) DeleteFile(ctx context.Context, sessionID, remotePath string) error {
 	clean := strings.TrimPrefix(remotePath, "/")
-	return c.do(ctx, "DELETE", "/api/v1/sessions/"+sessionID+"/files/"+clean, nil, nil)
+	path := "/api/v1/sessions/" + sessionID + "/files/" + clean
+	if t := ticketFromContext(ctx); t.StepID != "" {
+		q := url.Values{}
+		q.Set("step_id", t.StepID)
+		if t.CaseID != "" {
+			q.Set("case_id", t.CaseID)
+		}
+		if t.StepArgs != nil {
+			if b, err := json.Marshal(t.StepArgs); err == nil {
+				q.Set("step_args", string(b))
+			}
+		}
+		path += "?" + q.Encode()
+	}
+	return c.do(ctx, "DELETE", path, nil, nil)
+}
+
+// FetchOptions is an outbound HTTP call made by the API. The credential named
+// in Secret is attached by the API and never returned.
+type FetchOptions struct {
+	Method       string
+	URL          string
+	Headers      map[string]string
+	Body         string
+	Secret       string
+	SecretHeader string
+	SecretPrefix string
+	StepTicket
+}
+
+// FetchResult is the upstream response with secret values redacted.
+type FetchResult struct {
+	Status    int               `json:"status"`
+	Headers   map[string]string `json:"headers"`
+	Body      string            `json:"body"`
+	Truncated bool              `json:"truncated"`
+}
+
+// Fetch asks the API to call URL. Requires the host in the session allowed_hosts.
+func (c *Client) Fetch(ctx context.Context, sessionID string, opts FetchOptions) (*FetchResult, error) {
+	body := map[string]interface{}{
+		"url":    opts.URL,
+		"method": opts.Method,
+		"body":   opts.Body,
+	}
+	if opts.Headers != nil {
+		body["headers"] = opts.Headers
+	}
+	if opts.Secret != "" {
+		body["secret"] = opts.Secret
+	}
+	if opts.SecretHeader != "" {
+		body["secret_header"] = opts.SecretHeader
+	}
+	if opts.SecretPrefix != "" {
+		body["secret_prefix"] = opts.SecretPrefix
+	}
+	opts.StepTicket.apply(body)
+	var out FetchResult
+	if err := c.do(ctx, "POST", "/api/v1/sessions/"+sessionID+"/fetch", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// UseStep spends an unused allowed step on a named effect.
+func (c *Client) UseStep(ctx context.Context, sessionID string, ticket StepTicket, effect string) error {
+	body := map[string]interface{}{"effect": effect}
+	ticket.apply(body)
+	return c.do(ctx, "POST", "/api/v1/sessions/"+sessionID+"/steps/use", body, nil)
 }
 
 // Snapshot represents a compressed workspace archive.

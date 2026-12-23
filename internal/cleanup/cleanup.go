@@ -122,7 +122,7 @@ func (cl *cleaner) pruneAuditLogs(ctx context.Context, retentionDays int) {
 
 // shouldStop returns true if the session has had no activity since cutoff.
 func shouldStop(s *models.Session, cutoff time.Time) bool {
-	return s.UpdatedAt.Before(cutoff)
+	return !s.StepsOnly && s.UpdatedAt.Before(cutoff)
 }
 
 func (cl *cleaner) stopSession(ctx context.Context, s *models.Session) {

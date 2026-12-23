@@ -213,10 +213,11 @@ type ObservabilityConfig struct {
 
 // Limits caps applied to session creation requests.
 type SessionLimits struct {
-	MaxCPU              float64
-	MaxMemoryMB         int
-	MaxTimeoutSec       int
-	MaxSessionsPerActor int // 0 = unlimited
+	MaxCPU                       float64
+	MaxMemoryMB                  int
+	MaxTimeoutSec                int
+	MaxSessionsPerActor          int // 0 = unlimited
+	MaxStepsOnlySessionsPerActor int // sessions without a sandbox; 0 = unlimited
 }
 
 func Load() (*Config, error) {
@@ -508,7 +509,12 @@ func (c *Config) SessionLimits() SessionLimits {
 	if maxSessions < 0 {
 		maxSessions = 0
 	}
-	return SessionLimits{MaxCPU: maxCPU, MaxMemoryMB: maxMem, MaxTimeoutSec: maxTO, MaxSessionsPerActor: maxSessions}
+	maxStepsOnly, _ := strconv.Atoi(getEnv("MAX_STEPS_ONLY_SESSIONS_PER_ACTOR", "10000"))
+	if maxStepsOnly < 0 {
+		maxStepsOnly = 0
+	}
+	return SessionLimits{MaxCPU: maxCPU, MaxMemoryMB: maxMem, MaxTimeoutSec: maxTO, MaxSessionsPerActor: maxSessions,
+		MaxStepsOnlySessionsPerActor: maxStepsOnly}
 }
 
 // ImageAllowed returns true if the given image is permitted.

@@ -83,6 +83,7 @@ func (eh *EvidenceHandler) Export(c *gin.Context) {
 			CPULimit:       session.CPULimit,
 			MemoryLimitMB:  session.MemoryLimitMB,
 			TimeoutSeconds: session.TimeoutSeconds,
+			StepsOnly:      session.StepsOnly,
 			CreatedBy:      session.CreatedBy,
 			CreatedAt:      session.CreatedAt.UTC(),
 			StoppedAt:      session.StoppedAt,

@@ -21,10 +21,10 @@ func CreateSession(ctx context.Context, db *sqlx.DB, s *models.Session) error {
 	q := `
 		INSERT INTO sessions (id, name, image, status, network_enabled, cpu_limit,
 		    memory_limit_mb, timeout_seconds, workspace_path, labels, allowed_hosts,
-		    created_by, org_id, replay_enabled, created_at, updated_at)
+		    created_by, org_id, replay_enabled, steps_only, created_at, updated_at)
 		VALUES (:id, :name, :image, :status, :network_enabled, :cpu_limit,
 		    :memory_limit_mb, :timeout_seconds, :workspace_path, :labels, :allowed_hosts,
-		    :created_by, :org_id, :replay_enabled, :created_at, :updated_at)
+		    :created_by, :org_id, :replay_enabled, :steps_only, :created_at, :updated_at)
 	`
 	_, err := db.NamedExecContext(ctx, q, s)
 	return err
@@ -592,11 +592,21 @@ func ListActiveSessions(ctx context.Context, db *sqlx.DB) ([]*models.Session, er
 }
 
 // CountActiveSessionsByActor returns the number of active (not stopped) sessions
-// for a given actor. Used to enforce per-actor session limits.
+// with a sandbox for a given actor. Used to enforce per-actor session limits.
 func CountActiveSessionsByActor(ctx context.Context, db *sqlx.DB, actor string) (int, error) {
 	var n int
 	err := db.GetContext(ctx, &n,
-		`SELECT COUNT(*) FROM sessions WHERE created_by = $1 AND stopped_at IS NULL`,
+		`SELECT COUNT(*) FROM sessions WHERE created_by = $1 AND stopped_at IS NULL AND NOT steps_only`,
+		actor,
+	)
+	return n, err
+}
+
+// CountStepsOnlySessionsByActor counts an actor's active steps-only sessions.
+func CountStepsOnlySessionsByActor(ctx context.Context, db *sqlx.DB, actor string) (int, error) {
+	var n int
+	err := db.GetContext(ctx, &n,
+		`SELECT COUNT(*) FROM sessions WHERE created_by = $1 AND stopped_at IS NULL AND steps_only`,
 		actor,
 	)
 	return n, err

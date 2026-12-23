@@ -14,6 +14,17 @@ Denied steps are kept as evidence but never become history. Declarations for one
 
 The policy is usually a process-model service — for example a verified BPMN/Petri net that replays the history and checks whether the next activity is enabled and not prohibited. VaultRun only needs an HTTP endpoint.
 
+## Sessions without a sandbox
+
+An agent, or a gateway in front of real systems, may take business steps outside a VaultRun sandbox. Create the session with `steps_only`:
+
+```json
+POST /api/v1/sessions
+{"name": "claim 42", "steps_only": true, "org_id": "…"}
+```
+
+It has no container, so commands answer `409`. Steps, files, the audit chain and the evidence pack (`session.steps_only: true`) work as usual. Idle cleanup leaves it alone, because a case may take weeks: it stays open until it is deleted. Deleting it also removes its files. It does not count towards `MAX_SESSIONS_PER_ACTOR`; `MAX_STEPS_ONLY_SESSIONS_PER_ACTOR` (10,000) is its own limit. With `org_id`, every executor in the org can declare steps in it, and each step names the key that declared it.
+
 ## Configuration
 
 | Variable | Default | Meaning |

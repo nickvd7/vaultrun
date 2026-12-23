@@ -34,6 +34,8 @@ It has no container, so commands answer `409`. Steps, files, the audit chain and
 | `STEP_POLICY_TOKEN` | — | Sent as `Authorization: Bearer <token>`, for endpoints with their own API keys. |
 | `STEP_POLICY_TIMEOUT_MS` | `2000` | Per-request timeout. |
 | `STEP_POLICY_VERIFY_RESPONSE` | `false` | Deny every step whose answer is not signed for its request (see below). Needs `STEP_POLICY_SECRET`. |
+| `STEP_ENFORCE` | `false` | Runs, file writes/deletes and fetches need an unused allowed `step_id`. Off by default so existing callers keep working. |
+| `STEP_TTL_SECONDS` | `0` | Unused allowed steps older than this cannot be spent. `0` = no expiry. |
 
 An enterprise overlay may supply its own hook instead (`enterpriseHooks.stepHook`, `policy.StepHook`).
 
@@ -114,6 +116,8 @@ agent declares the same step again and the policy answers `"allowed": true`.
 |---|---|---|---|
 | `POST` | `/api/v1/sessions/:id/steps` | executor | Declare a step. `200` allowed, `403` denied or waiting for approval (`approval_required: true`), `409` session stopped. |
 | `GET` | `/api/v1/sessions/:id/steps?case_id=&limit=` | viewer | List declarations, denials included. |
+| `POST` | `/api/v1/sessions/:id/steps/use` | executor | Spend an unused allowed step on an effect that does not go through `/run` (MCP tools that talk to S3, and similar). |
+| `POST` | `/api/v1/sessions/:id/fetch` | executor | Call an HTTPS URL from the API. Host must be in `allowed_hosts`. A named secret is attached here and redacted from the response. |
 
 Request: `{"activity": "pay out", "case_id": "claim-42", "args": {"amount": 1200}}`. `case_id` defaults to the session id. Limits: activity and case_id 200 characters, args 16 KB, 1000 steps per case. NUL characters (U+0000) are refused with `400`, so every accepted attempt can be stored and audited. A policy reason is cut to 500 bytes on a character boundary.
 
@@ -131,10 +135,29 @@ Response:
 }
 ```
 
+## Spending a step
+
+With `STEP_ENFORCE=true`, declaring a step is not enough: the effect must send
+the unused allowed `step_id`. `case_id` defaults to the session id. `step_args`
+must match the args stored with the declaration. The first successful effect
+sets `used_at`; a second use is refused.
+
+On a run, stream, async run, file upload or delete, and fetch, the API spends
+the step. MCP tools that talk to the API (`run_command`, `upload_file`,
+`delete_file`, `http_fetch`, memory) pass the ticket through. Tools that hold
+their own credentials (`s3_put_object`, database writes, and similar) call
+`POST /sessions/:id/steps/use` when `step_id` is set, or when
+`MCP_REQUIRE_STEP=true`. Those tools need a `session_id` argument or
+`MCP_STEP_SESSION_ID`.
+
+When enforcement is on, a run may not request `secrets`. Use fetch so the
+credential stays in the API.
+
 ## MCP
 
-- `declare_step` — `session_id`, `activity`, optional `case_id`, `args_json`. A denial comes back as an error result starting with `DENIED`, a step waiting for approval as one starting with `AWAITING APPROVAL`.
+- `declare_step` — `session_id`, `activity`, optional `case_id`, `args_json`. A denial comes back as an error result starting with `DENIED`, a step waiting for approval as one starting with `AWAITING APPROVAL`. The allowed result includes `step.id` for the next effect.
 - `list_steps` — `session_id`, optional `case_id`.
+- `http_fetch` — `session_id`, `url`, optional secret and step ticket. Calls the API fetch endpoint.
 
 ## Audit
 
@@ -142,7 +165,7 @@ Each decision is one audit entry, `step.allowed`, `step.denied` or `step.approva
 
 ## Limits
 
-- The step policy only sees steps the agent declares. Pair it with a network policy so that external effects (APIs, payments) can only happen through declared steps.
+- Without `STEP_ENFORCE`, the step policy only sees steps the agent declares. Pair it with a network policy so that external effects (APIs, payments) can only happen through declared steps. With `STEP_ENFORCE`, the API refuses a run, file write or fetch that does not spend an unused allowed step.
 - The policy is asked while the case lock is held; its timeout bounds how long other declarations for that case wait.
 
 ## Code
@@ -151,4 +174,4 @@ Each decision is one audit entry, `step.allowed`, `step.denied` or `step.approva
 - `internal/steps/` — service, Postgres repo
 - `cmd/api/handlers/steps.go` — API
 - `sdk/mcp/steps.go` — MCP tools
-- `migrations/025_session_steps.*.sql`, `migrations/026_step_approval_required.*.sql`
+- `migrations/025_session_steps.*.sql`, `migrations/026_step_approval_required.*.sql`, `migrations/028_step_used.*.sql`

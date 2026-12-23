@@ -129,6 +129,9 @@ func (s *server) toolMongoFind(ctx context.Context, args map[string]string) (mcp
 }
 
 func (s *server) toolMongoInsertOne(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "mongo_insert_one"); err != nil {
+		return mcpToolResult{}, err
+	}
 	db, err := s.mongoOrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -153,6 +156,9 @@ func (s *server) toolMongoInsertOne(ctx context.Context, args map[string]string)
 }
 
 func (s *server) toolMongoUpdate(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "mongo_update"); err != nil {
+		return mcpToolResult{}, err
+	}
 	db, err := s.mongoOrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -192,6 +198,9 @@ func (s *server) toolMongoUpdate(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolMongoDelete(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "mongo_delete"); err != nil {
+		return mcpToolResult{}, err
+	}
 	db, err := s.mongoOrErr()
 	if err != nil {
 		return mcpToolResult{}, err

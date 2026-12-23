@@ -252,6 +252,9 @@ func browserToolDefinitions() []mcpTool {
 
 // Browser tool implementations
 func (s *server) toolBrowserNavigate(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "browser_navigate"); err != nil {
+		return mcpToolResult{}, err
+	}
 	sessionID, err := requireArg(args, "session_id")
 	if err != nil {
 		return mcpToolResult{}, err
@@ -334,6 +337,9 @@ with sync_playwright() as p:
 }
 
 func (s *server) toolBrowserClick(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "browser_click"); err != nil {
+		return mcpToolResult{}, err
+	}
 	sessionID, err := requireArg(args, "session_id")
 	if err != nil {
 		return mcpToolResult{}, err
@@ -364,6 +370,9 @@ with sync_playwright() as p:
 }
 
 func (s *server) toolBrowserFill(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "browser_fill"); err != nil {
+		return mcpToolResult{}, err
+	}
 	sessionID, err := requireArg(args, "session_id")
 	if err != nil {
 		return mcpToolResult{}, err
@@ -439,6 +448,9 @@ with sync_playwright() as p:
 }
 
 func (s *server) toolBrowserEvaluate(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if err := s.consumeMCPStep(ctx, args, "browser_evaluate"); err != nil {
+		return mcpToolResult{}, err
+	}
 	sessionID, err := requireArg(args, "session_id")
 	if err != nil {
 		return mcpToolResult{}, err

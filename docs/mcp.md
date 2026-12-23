@@ -349,6 +349,16 @@ are scaled proportionally (heavy = global/6, write = global/2).
 
 ---
 
+## Step enforcement and fetch
+
+With `STEP_ENFORCE=true` on the API, `run_command`, `upload_file`, `delete_file` and `http_fetch` must send an unused allowed `step_id` from `declare_step`. Tools that talk to AWS, databases or the MCP host filesystem spend the step through `POST /api/v1/sessions/:id/steps/use` when `step_id` is set, or whenever `MCP_REQUIRE_STEP=true`. Those tools need `session_id` or `MCP_STEP_SESSION_ID`.
+
+`http_fetch` calls the URL from the API. The host must be in the session `allowed_hosts`. A named `secret` is attached by the API and never returned.
+
+DigitalOcean Action Gateway can use this server as a custom MCP provider over HTTPS with `Authorization: Bearer` (`MCP_AUTH_TOKEN`). See [digitalocean.md](digitalocean.md).
+
+---
+
 ## Optional feature groups
 
 ### Filesystem tools

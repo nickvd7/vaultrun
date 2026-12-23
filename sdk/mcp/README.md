@@ -3,7 +3,7 @@
 Model Context Protocol server that exposes all VaultRun capabilities as tools.
 Works with Claude Desktop, Claude Code, OpenAI, OpenRouter, and any MCP-compatible platform.
 
-**74 tools · stdio + HTTP transports · AWS · databases · GitHub CI · Flowd (opt-in)**
+**75 tools · stdio + HTTP transports · AWS · databases · GitHub CI · Flowd (opt-in)**
 
 ## Build
 
@@ -111,13 +111,15 @@ VAULTRUN_API_KEY=vr_yourkeyhere \
 | `MCP_ACME_DOMAIN` | — | Domain for automatic Let's Encrypt TLS |
 | `MCP_ACME_CACHE_DIR` | — | Directory for ACME challenge cache |
 | `MCP_ACME_EMAIL` | — | Contact email for ACME registration |
+| `MCP_REQUIRE_STEP` | `false` | Set `true` so mutating tools that bypass the API must spend a `step_id` |
+| `MCP_STEP_SESSION_ID` | — | Default session for those tools when the call has no `session_id` |
 | `MCP_FLOWD_ENABLED` | `false` | Set `true` to expose 6 `flowd_*` tools via local `flowctl` |
 | `FLOWCTL_PATH` | `flowctl` | Path to flowctl binary |
 | `FLOWD_CONFIG` | — | Optional config file for flowctl (`--config`) |
 
 ## All tools
 
-Core: **74 tools**. With `MCP_FLOWD_ENABLED=true`: **80 tools**.
+Core: **75 tools**. With `MCP_FLOWD_ENABLED=true`: **81 tools**.
 
 ### Sandbox (14 tools)
 
@@ -128,8 +130,8 @@ Core: **74 tools**. With `MCP_FLOWD_ENABLED=true`: **80 tools**.
 | `list_sessions` | — | List all active sessions. |
 | `get_session` | `session_id` | Get session details, including `allowed_hosts`. |
 | `delete_session` | `session_id` | Delete session, container, and workspace. |
-| `run_command` | `session_id`, `command` | Execute a command inside the sandbox. |
-| `upload_file` | `session_id`, `path`, `content` | Write a file into the sandbox workspace. |
+| `run_command` | `session_id`, `command` | Execute a command inside the sandbox. Optional `step_id` when `STEP_ENFORCE` is on. |
+| `upload_file` | `session_id`, `path`, `content` | Write a file into the sandbox workspace. Optional `step_id` when `STEP_ENFORCE` is on. |
 | `read_file` | `session_id`, `path` | Read a file from the sandbox workspace. |
 | `list_files` | `session_id` | List files in the sandbox workspace. Symlinks are marked. |
 | `delete_file` | `session_id`, `path` | Delete a file from the sandbox workspace. |
@@ -255,6 +257,14 @@ Requires `MCP_MONGO_URI` and `MCP_MONGO_DB`.
 | `mongo_aggregate` | `collection`, `pipeline` | Run an aggregation pipeline (JSON array of stages). |
 | `mongo_collections` | — | List all collection names in the database. |
 | `mongo_generate_mongoose` | `collection` | Sample up to 50 documents and generate a Mongoose schema (JavaScript). |
+
+### Steps and fetch (3 tools)
+
+| Tool | Required params | Description |
+|---|---|---|
+| `declare_step` | `session_id`, `activity` | Ask the step policy whether this business step may happen. Returns `step.id` when allowed. |
+| `list_steps` | `session_id` | List declared steps for a session. Optional `case_id`. |
+| `http_fetch` | `session_id`, `url` | Call an HTTPS URL from the API. Host must be in `allowed_hosts`. Optional `secret` stays on the API. Spends `step_id` when `STEP_ENFORCE` is on. |
 
 ### Flowd — local workflows (6 tools)
 

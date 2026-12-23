@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -123,6 +124,47 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 		"details":           rec.Details,
 	}
 	c.JSON(status, body)
+}
+
+type useStepRequest struct {
+	stepTicket
+	Effect string `json:"effect"`
+}
+
+// Use POST /api/v1/sessions/:id/steps/use
+// Spends an unused allowed step on an effect that does not go through /run
+// (for example an MCP tool that talks to S3). The same match rules as a run.
+func (sh *StepsHandler) Use(c *gin.Context) {
+	sessionID, ok := parseUUID(c, "id")
+	if !ok {
+		return
+	}
+	session, ok := sh.h.checkSessionAccess(c, sessionID, models.OrgRoleExecutor)
+	if !ok {
+		return
+	}
+	if session.StoppedAt != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
+		return
+	}
+	var req useStepRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	effect := strings.TrimSpace(req.Effect)
+	if effect == "" {
+		effect = "use"
+	}
+	if len(effect) > 80 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "effect too long"})
+		return
+	}
+	rec, ok := sh.h.consumeStep(c, sessionID, req.stepTicket, effect)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"used": rec != nil, "step": rec})
 }
 
 // List GET /api/v1/sessions/:id/steps?case_id=&limit=

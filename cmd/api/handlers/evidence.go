@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	dbpkg "github.com/nickvd7/vaultrun/internal/db"
 	"github.com/nickvd7/vaultrun/internal/evidence"
 	"github.com/nickvd7/vaultrun/internal/models"
+	"github.com/nickvd7/vaultrun/internal/steps"
 	"github.com/nickvd7/vaultrun/internal/version"
 )
 
@@ -46,9 +48,9 @@ func (eh *EvidenceHandler) PublicKey(c *gin.Context) {
 
 // GET /api/v1/sessions/:id/evidence
 // Builds and signs an evidence pack for the session: its configuration, every
-// run with output hashes, the workspace files with hashes, and its audit
-// entries as verified now. A regular key gets its own audit entries only, the
-// same scope as GET /audit; the pack records which scope it has.
+// run with output hashes, the declared steps, the workspace files with hashes,
+// and its audit entries as verified now. A regular key gets its own audit
+// entries only, the same scope as GET /audit; the pack records which scope it has.
 func (eh *EvidenceHandler) Export(c *gin.Context) {
 	s := eh.h.evidenceSigner
 	if s == nil {
@@ -96,6 +98,10 @@ func (eh *EvidenceHandler) Export(c *gin.Context) {
 		return
 	}
 	pack.Runs = runs
+
+	if err := eh.steps(c, id, pack); err != nil {
+		return
+	}
 
 	files, truncated, err := evidence.HashWorkspace(eh.h.ws.SessionPath(id))
 	if err != nil {
@@ -163,6 +169,7 @@ func (eh *EvidenceHandler) Export(c *gin.Context) {
 			"key_id":        s.KeyID(),
 			"runs":          len(pack.Runs),
 			"files":         len(pack.Files),
+			"steps":         len(pack.Steps),
 			"audit_entries": len(pack.Audit.Entries),
 			"audit_scope":   pack.Audit.Scope,
 			"timestamped":   stamp != nil,
@@ -213,6 +220,67 @@ func (eh *EvidenceHandler) runs(c *gin.Context, id uuid.UUID, pack *evidence.Pac
 	// ListRuns is newest first; a record reads in the order things happened.
 	slices.Reverse(out)
 	return out, nil
+}
+
+// steps fills pack.Steps with the session's declared steps, oldest first.
+// A missing steps service leaves the field empty: older deployments and tests
+// that do not wire step policy still export a pack.
+func (eh *EvidenceHandler) steps(c *gin.Context, id uuid.UUID, pack *evidence.Pack) error {
+	if eh.h.steps == nil {
+		return nil
+	}
+	recs, err := eh.h.steps.List(c.Request.Context(), id, "", evidence.MaxSteps)
+	if err != nil {
+		slog.Error("evidence: list steps", "session_id", id, "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list steps"})
+		return err
+	}
+	pack.Steps = make([]evidence.Step, 0, len(recs))
+	for _, r := range recs {
+		step := evidence.Step{
+			ID:               r.ID.String(),
+			CaseID:           r.CaseID,
+			Seq:              r.Seq,
+			Activity:         r.Activity,
+			Args:             r.Args,
+			Allowed:          r.Allowed,
+			ApprovalRequired: r.ApprovalRequired,
+			Reason:           r.Reason,
+			Actor:            r.Actor,
+			CreatedAt:        r.CreatedAt.UTC(),
+			UsedEffect:       r.UsedEffect,
+			UsedBy:           r.UsedBy,
+			Host:             stepHost(r),
+		}
+		if r.UsedAt != nil {
+			used := r.UsedAt.UTC()
+			step.UsedAt = &used
+		}
+		pack.Steps = append(pack.Steps, step)
+	}
+	if len(recs) == evidence.MaxSteps {
+		pack.Notes = append(pack.Notes, fmt.Sprintf("only the first %d steps are included", evidence.MaxSteps))
+	}
+	return nil
+}
+
+func stepHost(r steps.Record) string {
+	if len(r.Args) == 0 {
+		return ""
+	}
+	var args map[string]any
+	if json.Unmarshal(r.Args, &args) != nil {
+		return ""
+	}
+	if host, ok := args["host"].(string); ok && host != "" {
+		return host
+	}
+	if raw, ok := args["url"].(string); ok && raw != "" {
+		if u, err := url.Parse(raw); err == nil {
+			return u.Hostname()
+		}
+	}
+	return ""
 }
 
 // audit fills pack.Audit with the session's entries (verified by the server

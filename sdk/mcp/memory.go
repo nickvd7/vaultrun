@@ -121,7 +121,11 @@ func (s *server) toolMemorySet(ctx context.Context, args map[string]string) (mcp
 	if len(args["value"]) > memoryMaxValueBytes {
 		return mcpToolResult{}, fmt.Errorf("value exceeds maximum size of %d bytes", memoryMaxValueBytes)
 	}
-	f, err := s.client.UploadFile(ctx, sessionID, mpath, args["value"])
+	ticket, err := ticketFromArgs(args)
+	if err != nil {
+		return mcpToolResult{}, err
+	}
+	f, err := s.client.UploadFile(ctx, sessionID, mpath, args["value"], ticket)
 	if err != nil {
 		return mcpToolResult{}, err
 	}
@@ -180,7 +184,11 @@ func (s *server) toolMemoryDelete(ctx context.Context, args map[string]string) (
 	if err := sanitizePath(mpath); err != nil {
 		return mcpToolResult{}, err
 	}
-	if err := s.client.DeleteFile(ctx, sessionID, mpath); err != nil {
+	ticket, err := ticketFromArgs(args)
+	if err != nil {
+		return mcpToolResult{}, err
+	}
+	if err := s.client.DeleteFile(withStepTicketMCP(ctx, ticket), sessionID, mpath); err != nil {
 		return mcpToolResult{}, err
 	}
 	return textResult(fmt.Sprintf("memory deleted: %s", args["key"])), nil

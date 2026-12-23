@@ -1,6 +1,6 @@
 // Package evidence builds and verifies session evidence packs: a record of
 // everything a sandbox session did (configuration, commands and their output,
-// workspace files, audit entries), signed with Ed25519 so that anyone holding
+// declared steps, workspace files, audit entries), signed with Ed25519 so that anyone holding
 // the public key can check it offline, without access to the VaultRun server
 // or any secret. Audit HMAC signatures only prove integrity to whoever holds
 // AUDIT_HMAC_KEY; an evidence pack proves it to an auditor.
@@ -16,6 +16,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 )
 
@@ -34,6 +35,7 @@ const (
 	MaxFiles        = 10000
 	MaxRuns         = 10000
 	MaxAuditEntries = 50000
+	MaxSteps        = 1000
 )
 
 // Audit scopes: which audit entries of the session a pack contains.
@@ -73,6 +75,7 @@ type Pack struct {
 	Session    Session     `json:"session"`
 	Runs       []Run       `json:"runs"`
 	Files      []File      `json:"files"`
+	Steps      []Step      `json:"steps,omitempty"`
 	Audit      AuditRecord `json:"audit"`
 	// Notes says what the pack leaves out (limits reached, no workspace).
 	Notes []string `json:"notes,omitempty"`
@@ -121,6 +124,26 @@ type Run struct {
 	StderrSHA256    string     `json:"stderr_sha256"`
 	StdoutTruncated bool       `json:"stdout_truncated,omitempty"`
 	StderrTruncated bool       `json:"stderr_truncated,omitempty"`
+}
+
+// Step is one declared business step and, when the effect ran, how it was spent.
+// Args are the values stored with the declaration. The credential used for a
+// fetch is not in the pack; the host is, when the step recorded one.
+type Step struct {
+	ID               string          `json:"id"`
+	CaseID           string          `json:"case_id"`
+	Seq              int             `json:"seq"`
+	Activity         string          `json:"activity"`
+	Args             json.RawMessage `json:"args,omitempty"`
+	Allowed          bool            `json:"allowed"`
+	ApprovalRequired bool            `json:"approval_required,omitempty"`
+	Reason           string          `json:"reason,omitempty"`
+	Actor            string          `json:"actor,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UsedAt           *time.Time      `json:"used_at,omitempty"`
+	UsedEffect       string          `json:"used_effect,omitempty"`
+	UsedBy           string          `json:"used_by,omitempty"`
+	Host             string          `json:"host,omitempty"`
 }
 
 // File is a workspace file at export time.

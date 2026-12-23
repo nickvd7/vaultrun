@@ -50,6 +50,9 @@ type createSessionRequest struct {
 	GPUEnabled bool `json:"gpu_enabled"`
 	// ReplayEnabled opts the session into checkpoint recording (session replay).
 	ReplayEnabled bool `json:"replay_enabled"`
+	// StepsOnly creates a session without a container, for declaring business
+	// steps outside a sandbox. It stays open until it is deleted.
+	StepsOnly bool `json:"steps_only"`
 }
 
 var sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
@@ -109,6 +112,11 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		default:
 			req.Name = &name
 		}
+	}
+
+	if req.StepsOnly {
+		sh.createStepsOnly(c, req)
+		return
 	}
 
 	limits := sh.h.cfg.SessionLimits()
@@ -207,28 +215,9 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		}
 	}
 
-	// Resolve and validate org_id if provided.
-	var orgID *uuid.UUID
-	if req.OrgID != nil && *req.OrgID != "" {
-		oid, err := uuid.Parse(*req.OrgID)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid org_id"})
-			return
-		}
-		// Verify the org exists.
-		if _, err := dbpkg.GetOrg(c.Request.Context(), sh.h.db, oid); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "org not found"})
-			return
-		}
-		// Non-master callers must be at least executor in that org.
-		if actor != "master" {
-			role, err := dbpkg.GetOrgMemberRole(c.Request.Context(), sh.h.db, oid, actor)
-			if err != nil || !models.RoleAtLeast(role, models.OrgRoleExecutor) {
-				c.JSON(http.StatusForbidden, gin.H{"error": "org executor role required to create org sessions"})
-				return
-			}
-		}
-		orgID = &oid
+	orgID, ok := sh.resolveOrg(c, req.OrgID, actor)
+	if !ok {
+		return
 	}
 
 	sessionID := uuid.New()
@@ -437,6 +426,109 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		Metadata:  sessionAuditMeta(session, createdMeta),
 	})
 
+	metrics.ActiveSessions.Inc()
+	c.JSON(http.StatusCreated, session)
+}
+
+// resolveOrg returns the org a new session is shared with, nil for none. It
+// writes the error response itself when the org or the caller's role is wrong.
+func (sh *SessionHandler) resolveOrg(c *gin.Context, raw *string, actor string) (*uuid.UUID, bool) {
+	if raw == nil || *raw == "" {
+		return nil, true
+	}
+	oid, err := uuid.Parse(*raw)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid org_id"})
+		return nil, false
+	}
+	// Verify the org exists.
+	if _, err := dbpkg.GetOrg(c.Request.Context(), sh.h.db, oid); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "org not found"})
+		return nil, false
+	}
+	// Non-master callers must be at least executor in that org.
+	if actor != "master" {
+		role, err := dbpkg.GetOrgMemberRole(c.Request.Context(), sh.h.db, oid, actor)
+		if err != nil || !models.RoleAtLeast(role, models.OrgRoleExecutor) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "org executor role required to create org sessions"})
+			return nil, false
+		}
+	}
+	return &oid, true
+}
+
+// createStepsOnly creates a session without a container. The step policy, the
+// files and the evidence pack work as for any session; commands cannot run in it.
+func (sh *SessionHandler) createStepsOnly(c *gin.Context, req createSessionRequest) {
+	if req.Image != "" || req.NetworkEnabled || len(req.AllowedHosts) > 0 || req.CPULimit != 0 || req.MemoryLimitMB != 0 ||
+		req.TimeoutSeconds != 0 || req.GPUEnabled || req.ReplayEnabled || (req.SnapshotID != nil && *req.SnapshotID != "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "steps_only takes only name, labels and org_id: the session has no container"})
+		return
+	}
+	if err := validateLabels(req.Labels); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	ctx := c.Request.Context()
+	actor := middleware.Actor(c)
+	if limit := sh.h.cfg.SessionLimits().MaxStepsOnlySessionsPerActor; limit > 0 && actor != "master" {
+		count, err := dbpkg.CountStepsOnlySessionsByActor(ctx, sh.h.db, actor)
+		if err != nil {
+			slog.Error("failed to count steps-only sessions", "err", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count sessions"})
+			return
+		}
+		if count >= limit {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": fmt.Sprintf("steps-only session limit of %d reached", limit)})
+			return
+		}
+	}
+	orgID, ok := sh.resolveOrg(c, req.OrgID, actor)
+	if !ok {
+		return
+	}
+
+	id := uuid.New()
+	wspath, err := sh.h.ws.Create(id)
+	if err == nil && sh.h.xfsQuota != nil {
+		err = sh.h.xfsQuota.Apply(ctx, id)
+	}
+	if err != nil {
+		_ = sh.h.ws.Delete(id)
+		slog.Error("steps-only session: workspace", "session_id", id, "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "workspace init failed"})
+		return
+	}
+	labels := models.JSONB{}
+	for k, v := range req.Labels {
+		labels[k] = v
+	}
+	now := time.Now().UTC()
+	session := &models.Session{
+		ID:            id,
+		Name:          req.Name,
+		Status:        models.SessionStatusRunning,
+		WorkspacePath: wspath,
+		Labels:        labels,
+		AllowedHosts:  models.StringArray{},
+		CreatedBy:     actor,
+		OrgID:         orgID,
+		StepsOnly:     true,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	if err := dbpkg.CreateSession(ctx, sh.h.db, session); err != nil {
+		_ = sh.h.ws.Delete(id)
+		slog.Error("persist session failed", "err", err, "method", c.Request.Method, "path", c.FullPath())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "persist session failed"})
+		return
+	}
+	sh.h.audit.Log(ctx, audit.Event{
+		Actor:     actor,
+		SessionID: &id,
+		Action:    models.ActionSessionCreated,
+		Metadata:  sessionAuditMeta(session, models.JSONB{"steps_only": true}),
+	})
 	metrics.ActiveSessions.Inc()
 	c.JSON(http.StatusCreated, session)
 }

@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- **Steps-only sessions.** `POST /api/v1/sessions` with `steps_only: true` creates a session without a container, for business steps taken outside a sandbox (migration 027). Idle cleanup does not stop it, and it has its own limit, `MAX_STEPS_ONLY_SESSIONS_PER_ACTOR`. See [docs/features/step-policy.md](docs/features/step-policy.md).
+
 ---
 
 ## [0.6.0] — 2026-12-23

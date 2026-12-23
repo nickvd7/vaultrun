@@ -96,6 +96,7 @@ type Session struct {
 	CPULimit       float64    `json:"cpu_limit"`
 	MemoryLimitMB  int        `json:"memory_limit_mb"`
 	TimeoutSeconds int        `json:"timeout_seconds"`
+	StepsOnly      bool       `json:"steps_only,omitempty"` // no container: only declared steps and files
 	CreatedBy      string     `json:"created_by"`
 	CreatedByName  string     `json:"created_by_name,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`

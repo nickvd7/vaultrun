@@ -33,17 +33,17 @@ Limits per pack: 10,000 runs, 10,000 files, 1,000 steps, 50,000 audit entries
 
 ## Setup
 
-`make up` generates `EVIDENCE_SIGNING_KEY` in `.env` when it is empty. Otherwise
-set it yourself, either form:
+`make up` generates `EVIDENCE_SIGNING_KEY` and `EVIDENCE_MLDSA_KEY` in `.env`
+when they are empty. Otherwise set both yourself:
 
 ```bash
-vaultrun evidence keygen            # prints EVIDENCE_SIGNING_KEY=<64 hex>, writes vaultrun-evidence.pub
+vaultrun evidence keygen            # prints both private keys, writes both public keys
 EVIDENCE_SIGNING_KEY=/etc/vaultrun/evidence.pem   # or a PKCS#8 PEM file:
                                                   # openssl genpkey -algorithm ed25519 -out evidence.pem
 ```
 
-The API refuses to start with an unusable key. Without one, evidence export
-answers `501`.
+The API refuses to start when signing is on and either key is unusable. Without
+`EVIDENCE_SIGNING_KEY`, evidence export answers `501`.
 
 Hand the **public** key to whoever verifies packs:
 
@@ -134,7 +134,7 @@ electronic time stamps; use one when that matters to your auditor.
 ## Compliance report (Enterprise)
 
 VaultRun Enterprise turns a directory of packs into a report for auditors:
-`vaultrun-report --key vaultrun-evidence.pub packs/ -o report.html`. It verifies
+`vaultrun-report --key vaultrun-evidence.pub --pq-key vaultrun-evidence-mldsa.pub packs/ -o report.html`. It verifies
 every pack and its timestamp, and organises the evidence by control (integrity,
 independent time, audit log, traceability, kernel isolation, network egress,
 accountability) with exceptions, findings, sessions, commands and the SHA-256

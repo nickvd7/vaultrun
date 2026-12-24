@@ -111,6 +111,10 @@ func TestE2ESmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evidenceMLDSAKey, _, err := evidence.GenerateMLDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	tsa := evidencetest.NewTSA(t, evidencetest.Options{})
 	cfg := &config.Config{
 		Auth: config.AuthConfig{MasterKey: e2eMasterKey},
@@ -127,6 +131,7 @@ func TestE2ESmoke(t *testing.T) {
 		Workspace: config.WorkspaceConfig{BaseDir: wsDir, MaxFileMB: 100},
 		Observability: config.ObservabilityConfig{
 			EvidenceSigningKey: evidenceKey,
+			EvidenceMLDSAKey:   evidenceMLDSAKey,
 			EvidenceTSAURL:     tsa.URL,
 			EvidenceTSACAFile:  tsa.RootFile,
 		},

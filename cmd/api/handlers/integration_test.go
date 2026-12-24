@@ -142,6 +142,10 @@ func newTestRouter(db *sqlx.DB) *gin.Engine {
 	policyH := handlers.NewPolicyHandler(hub)
 	api.GET("/policy", policyH.Get)
 	api.POST("/policy/eval", policyH.Eval)
+	regH := handlers.NewRegressionHandler(hub)
+	api.POST("/sessions/:id/export-case", regH.ExportCase)
+	api.GET("/regression-cases", regH.ListCases)
+	api.POST("/policies/simulate", regH.Simulate)
 
 	auditH := handlers.NewAuditHandler(hub)
 	api.GET("/audit", auditH.List)
@@ -152,7 +156,7 @@ func newTestRouter(db *sqlx.DB) *gin.Engine {
 // truncateAll wipes every table so each test starts from an empty DB.
 func truncateAll(t *testing.T) {
 	t.Helper()
-	_, err := testDB.Exec(`TRUNCATE audit_logs, audit_chain, files, runs, sessions, api_keys, org_members, organizations CASCADE`)
+	_, err := testDB.Exec(`TRUNCATE regression_cases, audit_logs, audit_chain, files, runs, sessions, api_keys, org_members, organizations CASCADE`)
 	if err != nil {
 		t.Fatalf("truncate tables: %v", err)
 	}

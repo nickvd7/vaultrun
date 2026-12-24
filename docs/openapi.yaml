@@ -1054,6 +1054,33 @@ paths:
         "400": { $ref: '#/components/responses/BadRequest' }
         "401": { $ref: '#/components/responses/Unauthorized' }
 
+  /api/v1/sessions/{id}/export-case:
+    post:
+      tags: [sessions]
+      summary: Export a session as a regression case
+      parameters:
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                save: { type: boolean }
+                name: { type: string }
+      responses:
+        "200": { description: The case, or the saved case id }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/policies/simulate:
+    post:
+      tags: [policy]
+      summary: Replay the command policy over saved regression cases
+      description: Master key required. Does not execute commands.
+      responses:
+        "200": { description: Checked commands and the decisions that would change }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Shared parameters and responses
 # ──────────────────────────────────────────────────────────────────────────────

@@ -40,6 +40,7 @@ Use this CLI to create sessions, upload files, execute commands, and inspect res
 		NewSnapshotCmd(),
 		NewArtifactCmd(),
 		newEvidenceCmd(),
+		newReplayCmd(),
 	)
 
 	return root

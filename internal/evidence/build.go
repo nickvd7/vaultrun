@@ -138,6 +138,11 @@ func Check(p *Pack) []Finding {
 		if !r.StderrTruncated && SHA256Hex(r.Stderr) != r.StderrSHA256 {
 			warn("run %s: stderr does not match its SHA-256", r.ID)
 		}
+		if r.InputSHA256 == "" || r.FilesSHA256Start == "" || r.FilesSHA256End == "" {
+			info("run %s: context hashes were not recorded", r.ID)
+		} else if want := InputSHA256(r.Command, r.Args, r.WorkingDir); r.InputSHA256 != want {
+			warn("run %s: input does not match its SHA-256", r.ID)
+		}
 	}
 
 	if !p.Audit.Signed {

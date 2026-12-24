@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- **Context hashes and hybrid evidence signatures.** Each run records the SHA-256 of its input and of the workspace listing at the start and the end. New evidence packs set `signature_algorithm` to `ed25519+ml-dsa-44` and carry both signatures. TLS listeners require TLS 1.3 and prefer `X25519MLKEM768`. Needs Go 1.27 and `EVIDENCE_MLDSA_KEY`.
 - **Approval queue.** A step the policy marks `approval_required` is stored as `pending_approval`. `GET /api/v1/approvals`, `POST /api/v1/approvals/:id/approve` and `/deny` record the person, the time and the reason. While a session waits, VaultRun snapshots the workspace and pauses the container. `POST /api/v1/sessions/:id/abort` stops running commands and the session. Evidence packs record `session.step_enforce` and the approvals.
 
 ### Security

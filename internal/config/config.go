@@ -234,6 +234,7 @@ type ObservabilityConfig struct {
 	AuditHMACKey             string   // AUDIT_HMAC_KEY: HMAC-SHA256 key for audit log integrity signatures; empty = disabled
 	AuditHMACPreviousKeys    []string // AUDIT_HMAC_PREVIOUS_KEYS: comma-separated keys that still verify old signatures; not used to sign
 	EvidenceSigningKey       string   // EVIDENCE_SIGNING_KEY: Ed25519 key for session evidence packs (64 hex seed or PEM file path); empty = export disabled
+	EvidenceMLDSAKey         string   // EVIDENCE_MLDSA_KEY: ML-DSA-44 seed or PEM; required when evidence signing is on
 	EvidenceTSAURL           string   // EVIDENCE_TSA_URL: RFC 3161 time stamping authority every pack is stamped by; empty = no timestamps
 	EvidenceTSACAFile        string   // EVIDENCE_TSA_CA_FILE: PEM roots the TSA must chain to; empty = system roots
 }
@@ -431,6 +432,7 @@ func Load() (*Config, error) {
 			AuditHMACKey:             getEnv("AUDIT_HMAC_KEY", ""),
 			AuditHMACPreviousKeys:    splitAndTrim(getEnv("AUDIT_HMAC_PREVIOUS_KEYS", "")),
 			EvidenceSigningKey:       getEnv("EVIDENCE_SIGNING_KEY", ""),
+			EvidenceMLDSAKey:         getEnv("EVIDENCE_MLDSA_KEY", ""),
 			EvidenceTSAURL:           getEnv("EVIDENCE_TSA_URL", ""),
 			EvidenceTSACAFile:        getEnv("EVIDENCE_TSA_CA_FILE", ""),
 		},

@@ -12,6 +12,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Approval queue.** A step the policy marks `approval_required` is stored as `pending_approval`. `GET /api/v1/approvals`, `POST /api/v1/approvals/:id/approve` and `/deny` record the person, the time and the reason. While a session waits, VaultRun snapshots the workspace and pauses the container. `POST /api/v1/sessions/:id/abort` stops running commands and the session. Evidence packs record `session.step_enforce` and the approvals.
 
 ### Security
+- **Hybrid evidence cannot be downgraded.** `evidence verify` with `--pq-key` refuses a pack that names only Ed25519. Before, someone able to forge Ed25519 could leave the ML-DSA-44 signature off by saying so in the pack. Check packs from before hybrid signing without `--pq-key`.
+- Workspace hashes of a run are also in its signed audit entry, and are left out instead of incomplete above 10,000 files.
+- `POST /api/v1/sessions` accepts `step_enforce: true`, to require steps in one session on a server that does not.
+- **Approvals can follow the policy.** With `STEP_APPROVALS=policy`, an approval in VaultRun no longer lets a step through that the policy still wants a person for, and an approval link can only stop the session. Without it, a name typed on an approval link is recorded as typed, not as an identity.
+- **A session keeps the enforcement it is recorded with.** Turning `STEP_ENFORCE` off later no longer leaves sessions whose evidence says `step_enforce: true` unenforced.
 - **Production step enforcement.** `make prod-env`, the DigitalOcean Compose overlay and the Helm chart set `STEP_ENFORCE=true`. The process default stays `false` so the quickstart keeps working.
 - **Credential broker for S3, Postgres, MongoDB and GitHub.** `POST /sessions/:id/s3`, `/query`, `/mongo` and `/github` keep the secret in the API. With `MCP_BROKER=true`, the matching MCP tools call those endpoints and the MCP process does not load the credentials.
 - **Steps are spent on the effect.** With `STEP_ENFORCE=true`, a run, file write or fetch needs an unused allowed `step_id` whose case and args match. The step is marked used once. MCP tools that bypass the API spend the step through `POST /sessions/:id/steps/use`. Off by default. See [docs/features/step-policy.md](docs/features/step-policy.md).

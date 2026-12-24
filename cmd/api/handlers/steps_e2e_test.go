@@ -3,13 +3,18 @@
 package handlers_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,11 +60,16 @@ func orderPolicyServer(t *testing.T, order ...string) *httptest.Server {
 }
 
 func stepsRouter(t *testing.T, hook policy.StepHook) *gin.Engine {
+	return stepsRouterWith(t, hook, config.AuthConfig{})
+}
+
+func stepsRouterWith(t *testing.T, hook policy.StepHook, auth config.AuthConfig) *gin.Engine {
 	t.Helper()
+	auth.MasterKey = testMasterKey
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	cfg := &config.Config{
-		Auth:      config.AuthConfig{MasterKey: testMasterKey},
+		Auth:      auth,
 		Workspace: config.WorkspaceConfig{BaseDir: os.TempDir(), MaxFileMB: 100},
 	}
 	al := audit.New(testDB, testHMACKey)
@@ -68,9 +78,16 @@ func stepsRouter(t *testing.T, hook policy.StepHook) *gin.Engine {
 	api := r.Group("/api/v1", middleware.APIKeyAuth(testDB, testMasterKey, nil))
 	keysH := handlers.NewKeyHandler(hub)
 	api.POST("/keys", keysH.Create)
-	stepsH := handlers.NewStepsHandler(hub, steps.NewService(steps.NewPGRepo(testDB), hook))
+	svc := steps.NewService(steps.NewPGRepo(testDB), hook)
+	hub.SetSteps(svc)
+	stepsH := handlers.NewStepsHandler(hub, svc)
 	api.POST("/sessions/:id/steps", stepsH.Declare)
 	api.GET("/sessions/:id/steps", stepsH.List)
+	api.POST("/sessions/:id/steps/use", stepsH.Use)
+	filesH := handlers.NewFileHandler(hub)
+	api.POST("/sessions/:id/files", filesH.Upload)
+	runsH := handlers.NewRunHandler(hub)
+	api.POST("/sessions/:id/run", runsH.Execute)
 	ah := handlers.NewApprovalsHandler(hub)
 	api.GET("/approvals", ah.List)
 	api.POST("/approvals/:id/approve", ah.Approve)
@@ -621,6 +638,10 @@ func TestApprovalLinkApprovesOnceAndPolicyAllowResumes(t *testing.T) {
 		t.Fatalf("link approve: %d %s", w.Code, w.Body)
 	}
 	w = rec(engine, "POST", "/api/v1/approval-links/"+id+"/approve", `{"token":"`+token+`","decided_by":"manager","reason":"again"}`, nil)
+	var by string
+	if err := testDB.Get(&by, `SELECT decided_by FROM step_approvals WHERE id = $1`, id); err != nil || by != "manager (typed on the approval link)" {
+		t.Fatalf("a typed name is recorded as an identity: %q %v", by, err)
+	}
 	if w.Code != http.StatusForbidden && w.Code != http.StatusConflict {
 		t.Fatalf("token replay: %d %s", w.Code, w.Body)
 	}
@@ -668,5 +689,191 @@ func TestPolicyAllowClosesPendingApprovalAndResumes(t *testing.T) {
 	}
 	if err := testDB.Get(&approval, `SELECT status FROM step_approvals WHERE session_id = $1`, sid); err != nil || approval != "approved" {
 		t.Fatalf("queue item: %q %v", approval, err)
+	}
+}
+
+// setLinkToken gives a waiting approval a known link token; the real one is
+// only in the webhook.
+func setLinkToken(t *testing.T, id, token string) {
+	t.Helper()
+	sum := sha256.Sum256([]byte(token))
+	if _, err := testDB.Exec(`UPDATE step_approvals SET token_hash = $1 WHERE id = $2`, hex.EncodeToString(sum[:]), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApprovalsFollowThePolicy(t *testing.T) {
+	truncateStepTables(t)
+	r := stepsRouterWith(t, approvalHook(t), config.AuthConfig{StepApprovals: "policy"})
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+	id := declarePending(t, r, key, sid, `{"activity":"pay out","args":{"amount":10}}`)
+
+	setLinkToken(t, id, "link-token")
+	for _, verb := range []string{"approve", "deny"} {
+		w := rec(r, "POST", "/api/v1/approval-links/"+id+"/"+verb, `{"token":"link-token","decided_by":"manager"}`, nil)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "policy service") {
+			t.Fatalf("link %s: %d %s", verb, w.Code, w.Body)
+		}
+	}
+	// A decision in VaultRun is recorded, but the policy still wants a person.
+	if w := rec(r, "POST", "/api/v1/approvals/"+id+"/approve", `{"reason":"ok"}`, masterHdr()); w.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+	again := declarePending(t, r, key, sid, `{"activity":"pay out","args":{"amount":10}}`)
+
+	setLinkToken(t, again, "stop-token")
+	if w := rec(r, "POST", "/api/v1/approval-links/"+again+"/abort", `{"token":"stop-token","decided_by":"manager"}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("link abort: %d %s", w.Code, w.Body)
+	}
+}
+
+func makeWorkspace(t *testing.T, sid uuid.UUID) {
+	t.Helper()
+	dir, err := workspace.New(os.TempDir()).Create(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+}
+
+func upload(r *gin.Engine, key string, sid uuid.UUID) *httptest.ResponseRecorder {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("file", "log.jsonl")
+	_, _ = fw.Write([]byte("{}\n"))
+	_ = mw.Close()
+	req := httptest.NewRequest("POST", "/api/v1/sessions/"+sid.String()+"/files", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-API-Key", key)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestStepsOnlySessionKeepsItsLogWhileAPersonDecides(t *testing.T) {
+	truncateStepTables(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in policy.StepInput
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		if in.Activity == "pay out" {
+			_, _ = w.Write([]byte(`{"allowed":false,"approval_required":true,"reason":"needs a person"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"allowed":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := stepsRouterWith(t, hook, config.AuthConfig{StepEnforce: true})
+	key, principal := issueKey(t, r, "gateway")
+	sid := seedFeatureSession(t, principal, nil, false)
+	makeWorkspace(t, sid)
+	if _, err := testDB.Exec(`UPDATE sessions SET steps_only = true, step_enforce = true WHERE id = $1`, sid); err != nil {
+		t.Fatal(err)
+	}
+	declarePending(t, r, key, sid, `{"case_id":"c1","activity":"pay out"}`)
+
+	if w := upload(r, key, sid); w.Code >= 300 {
+		t.Fatalf("the log was refused while the session waits: %d %s", w.Code, w.Body)
+	}
+	code, got := declare(t, r, key, sid, `{"case_id":"c1","activity":"write note"}`)
+	if code != http.StatusOK {
+		t.Fatalf("declare: %d", code)
+	}
+	use := `{"case_id":"c1","step_id":"` + got.Step.ID.String() + `","effect":"write_note"}`
+	if w := rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps/use", use, keyHdr(key)); w.Code != http.StatusOK {
+		t.Fatalf("use: %d %s", w.Code, w.Body)
+	}
+	if w := rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps/use", use, keyHdr(key)); w.Code != http.StatusForbidden {
+		t.Fatalf("a step was spent twice: %d %s", w.Code, w.Body)
+	}
+
+	// A session with a container is still frozen.
+	other := seedFeatureSession(t, principal, nil, false)
+	declarePending(t, r, key, other, `{"case_id":"c2","activity":"pay out"}`)
+	if w := upload(r, key, other); w.Code != http.StatusConflict {
+		t.Fatalf("upload into a paused sandbox: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestASessionKeepsTheEnforcementItIsRecordedWith(t *testing.T) {
+	truncateStepTables(t)
+	hook := policy.AllowAllSteps{}
+	enforced := func(auth config.AuthConfig, recorded, network bool) bool {
+		t.Helper()
+		r := stepsRouterWith(t, hook, auth)
+		key, principal := issueKey(t, r, "agent-"+uuid.NewString()[:8])
+		sid := seedFeatureSession(t, principal, nil, false)
+		if _, err := testDB.Exec(`UPDATE sessions SET step_enforce = $1, network_enabled = $2 WHERE id = $3`,
+			recorded, network, sid); err != nil {
+			t.Fatal(err)
+		}
+		makeWorkspace(t, sid)
+		w := upload(r, key, sid)
+		no := w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "step_id is required")
+		if !no && w.Code >= 300 {
+			t.Fatalf("upload: %d %s", w.Code, w.Body)
+		}
+		return no
+	}
+	on := config.AuthConfig{StepEnforce: true}
+	free := config.AuthConfig{StepEnforce: true, StepOfflineFree: true}
+	for _, c := range []struct {
+		name              string
+		auth              config.AuthConfig
+		recorded, network bool
+		want              bool
+	}{
+		{"off", config.AuthConfig{}, false, false, false},
+		{"turned off after the session started", config.AuthConfig{}, true, false, true},
+		{"on", on, false, false, true},
+		{"offline sandbox let free", free, false, false, false},
+		{"offline sandbox recorded as enforced", free, true, false, true},
+		{"sandbox with a network", free, false, true, true},
+	} {
+		if got := enforced(c.auth, c.recorded, c.network); got != c.want {
+			t.Errorf("%s: enforced = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestARejectionInThePolicyServiceClosesTheQueue(t *testing.T) {
+	truncateStepTables(t)
+	var rejected atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if rejected.Load() {
+			_, _ = w.Write([]byte(`{"allowed":false,"reason":"rejected","details":{"approval":{"id":7,"status":"rejected","by":"controller@example.com","note":"wrong vendor"}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"allowed":false,"approval_required":true,"reason":"needs a person"}`))
+	}))
+	t.Cleanup(srv.Close)
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := stepsRouterWith(t, hook, config.AuthConfig{StepApprovals: "policy"})
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+	id := declarePending(t, r, key, sid, `{"case_id":"inv-1","activity":"pay out"}`)
+	rejected.Store(true)
+	if code, _ := declare(t, r, key, sid, `{"case_id":"inv-1","activity":"pay out"}`); code != http.StatusForbidden {
+		t.Fatalf("declare after the rejection: %d", code)
+	}
+	var row struct {
+		Status string `db:"status"`
+		By     string `db:"decided_by"`
+	}
+	if err := testDB.Get(&row, `SELECT status, decided_by FROM step_approvals WHERE id = $1`, id); err != nil || row.Status != "denied" || row.By != "controller@example.com" {
+		t.Fatalf("queue item: %+v %v", row, err)
+	}
+	var status string
+	if err := testDB.Get(&status, `SELECT status FROM sessions WHERE id = $1`, sid); err != nil || status == "paused" {
+		t.Fatalf("session stayed paused: %q %v", status, err)
 	}
 }

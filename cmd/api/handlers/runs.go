@@ -165,11 +165,11 @@ func (rh *RunHandler) Execute(c *gin.Context) {
 	if !validateWorkingDir(c, &req.WorkingDir) {
 		return
 	}
-	if rh.h.stepEnforce() && len(req.Secrets) > 0 {
+	if (rh.h.stepEnforce() || session.StepEnforce) && len(req.Secrets) > 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": "secrets cannot be injected into a run when STEP_ENFORCE is on; use POST /sessions/:id/fetch"})
 		return
 	}
-	if _, ok := rh.h.consumeStep(c, sessionID, req.stepTicket, "run"); !ok {
+	if _, ok := rh.h.consumeStep(c, session, req.stepTicket, "run"); !ok {
 		return
 	}
 
@@ -260,11 +260,11 @@ func (rh *RunHandler) Stream(c *gin.Context) {
 	if !validateWorkingDir(c, &req.WorkingDir) {
 		return
 	}
-	if rh.h.stepEnforce() && len(req.Secrets) > 0 {
+	if (rh.h.stepEnforce() || session.StepEnforce) && len(req.Secrets) > 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": "secrets cannot be injected into a run when STEP_ENFORCE is on; use POST /sessions/:id/fetch"})
 		return
 	}
-	if _, ok := rh.h.consumeStep(c, sessionID, req.stepTicket, "run"); !ok {
+	if _, ok := rh.h.consumeStep(c, session, req.stepTicket, "run"); !ok {
 		return
 	}
 
@@ -430,11 +430,11 @@ func (rh *RunHandler) Async(c *gin.Context) {
 	if !validateWorkingDir(c, &req.WorkingDir) {
 		return
 	}
-	if rh.h.stepEnforce() && len(req.Secrets) > 0 {
+	if (rh.h.stepEnforce() || session.StepEnforce) && len(req.Secrets) > 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": "secrets cannot be injected into a run when STEP_ENFORCE is on; use POST /sessions/:id/fetch"})
 		return
 	}
-	if _, ok := rh.h.consumeStep(c, sessionID, req.stepTicket, "run"); !ok {
+	if _, ok := rh.h.consumeStep(c, session, req.stepTicket, "run"); !ok {
 		return
 	}
 

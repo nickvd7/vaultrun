@@ -276,6 +276,8 @@ At the per-actor session limit the API answers 429.
 | `BROKER_S3_ENDPOINT` | | Optional S3-compatible endpoint. Callers cannot override it. |
 | `BROKER_S3_FORCE_PATH_STYLE` | `false` | Path-style S3 addressing for the broker. |
 | `STEP_TTL_SECONDS` | `0` | Unused allowed steps older than this cannot be spent. `0` = no expiry. |
+| `STEP_ENFORCE_OFFLINE` | `true` | With `false`, runs and file writes in a sandbox **without a network** need no step, also when `STEP_ENFORCE` is on. Such a session is recorded with `step_enforce: false`. Fetches, broker calls and sandboxes with a network still need one. |
+| `STEP_APPROVALS` | `queue` | `policy`: a step that waits for a person goes ahead only when the step policy itself allows it. Use this when the policy service decides who may approve. An approval link can then only stop the session. |
 | `APPROVAL_WEBHOOK_URL` | | POST when a step starts waiting for a person. The body includes a short-lived `link` when `APPROVAL_PUBLIC_URL` is set. |
 | `APPROVAL_PUBLIC_URL` | | Origin of the approval page, for example `https://proofline.example`. |
 | `APPROVAL_LINK_TTL_SECONDS` | `1800` | How long that link can approve, deny or abort. |

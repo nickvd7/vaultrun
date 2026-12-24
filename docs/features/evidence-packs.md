@@ -158,6 +158,13 @@ first 8 bytes of the SHA-256 of the public key, in hex. Schema:
 check the Ed25519 signature over those bytes, then parse them as JSON. When
 the signed `signature_algorithm` is `ed25519+ml-dsa-44`, also check
 `pq_signature` over the same bytes. Removing that second signature fails.
+A verifier that has the ML-DSA key must also refuse packs that name only
+`ed25519`: whoever can forge Ed25519 writes that field too. Check packs from
+before hybrid signing without the ML-DSA key.
+
+`runs[].files_sha256_start` and `files_sha256_end` are also in the run's
+closing audit entry, so an edited database row shows as a warning. They are
+left out when the workspace has more than 10,000 files.
 
 ## What a pack proves, and what not
 

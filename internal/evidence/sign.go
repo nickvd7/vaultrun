@@ -143,7 +143,7 @@ func Verify(envelopeJSON []byte, pub ed25519.PublicKey) (*Pack, error) {
 }
 
 // VerifyHybrid checks Ed25519 and, when the signed pack says so, ML-DSA-44.
-// pq may be nil only for packs that are not hybrid.
+// pq must be nil for packs that are not hybrid, and set for packs that are.
 func VerifyHybrid(envelopeJSON []byte, pub ed25519.PublicKey, pq *mldsa.PublicKey) (*Pack, error) {
 	env, err := Open(envelopeJSON)
 	if err != nil {
@@ -170,6 +170,10 @@ func (env *Envelope) Verify(pub ed25519.PublicKey) (*Pack, error) {
 // VerifyHybrid checks Ed25519 and, when the signed pack names the hybrid
 // algorithm, the ML-DSA-44 signature over the same bytes. Removing the second
 // signature fails: the algorithm is inside the signed pack.
+//
+// With pq set, a pack that says Ed25519 is enough fails too: whoever can forge
+// Ed25519 writes that field as well. Check a pack from before hybrid signing
+// without pq.
 func (env *Envelope) VerifyHybrid(pub ed25519.PublicKey, pq *mldsa.PublicKey) (*Pack, error) {
 	if env.Signature.Alg != SignatureAlg {
 		return nil, fmt.Errorf("unsupported signature algorithm %q", env.Signature.Alg)
@@ -199,6 +203,9 @@ func (env *Envelope) VerifyHybrid(pub ed25519.PublicKey, pq *mldsa.PublicKey) (*
 	case SignatureAlg:
 		if env.PQSignature != nil {
 			return nil, fmt.Errorf("%w: pack is Ed25519-only but carries a second signature", ErrBadSignature)
+		}
+		if pq != nil {
+			return nil, fmt.Errorf("%w: pack has no ML-DSA signature, but this server signs with both; check a pack from before that without the ML-DSA key", ErrBadSignature)
 		}
 	case HybridSignatureAlg:
 		if env.PQSignature == nil {

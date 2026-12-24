@@ -82,7 +82,10 @@ func TestStepsOnlySession(t *testing.T) {
 		t.Fatalf("unexpected session: %v", s)
 	}
 	// Not in the sandbox quota (1), but in its own (2).
-	call("POST", "/sessions", keyA, `{"steps_only":true}`, http.StatusCreated)
+	strict := call("POST", "/sessions", keyA, `{"steps_only":true,"step_enforce":true}`, http.StatusCreated)
+	if s["step_enforce"] != false || strict["step_enforce"] != true {
+		t.Errorf("step_enforce: %v by default, %v when asked", s["step_enforce"], strict["step_enforce"])
+	}
 	call("POST", "/sessions", keyA, `{"steps_only":true}`, http.StatusTooManyRequests)
 
 	call("POST", "/sessions/"+id+"/run", keyA, `{"command":"ls"}`, http.StatusConflict)

@@ -213,7 +213,7 @@ func (r *Runner) executeImpl(ctx context.Context, req RunRequest, run *models.Ru
 		slog.Error("update run record", "run_id", run.ID, "err", err)
 	}
 
-	r.emitFinish(ctx, req, run, status, durationMS)
+	r.emitFinish(ctx, req, run, status, durationMS, filesStart, params.FilesSHA256End)
 	metrics.ObserveRun(status, durationMS)
 
 	// Detect any files the run created or modified and record them in the DB.
@@ -331,7 +331,7 @@ func (r *Runner) streamImpl(ctx context.Context, req RunRequest, run *models.Run
 		slog.Error("update run record", "run_id", run.ID, "err", err)
 	}
 
-	r.emitFinish(ctx, req, run, status, durationMS)
+	r.emitFinish(ctx, req, run, status, durationMS, filesStart, params.FilesSHA256End)
 	metrics.ObserveRun(status, durationMS)
 
 	// Detect any files the run created or modified and record them in the DB.
@@ -440,18 +440,23 @@ func (r *Runner) prepareRun(ctx context.Context, req RunRequest) (*models.Run, e
 	return run, nil
 }
 
-func (r *Runner) emitFinish(ctx context.Context, req RunRequest, run *models.Run, status string, durationMS int64) {
+func (r *Runner) emitFinish(ctx context.Context, req RunRequest, run *models.Run, status string, durationMS int64, filesStart, filesEnd *string) {
 	sidCopy := req.SessionID
 	action := models.ActionCommandFinished
 	if status == models.RunStatusFailed || status == models.RunStatusTimeout {
 		action = models.ActionCommandFailed
+	}
+	meta := models.JSONB{"status": status, "duration_ms": durationMS}
+	// Also in the signed chain: the run's own row could be edited before export.
+	if filesStart != nil && filesEnd != nil {
+		meta["files_sha256_start"], meta["files_sha256_end"] = *filesStart, *filesEnd
 	}
 	r.audit.Log(ctx, audit.Event{
 		Actor:     req.Actor,
 		SessionID: &sidCopy,
 		RunID:     &run.ID,
 		Action:    action,
-		Metadata:  models.JSONB{"status": status, "duration_ms": durationMS},
+		Metadata:  meta,
 	})
 }
 

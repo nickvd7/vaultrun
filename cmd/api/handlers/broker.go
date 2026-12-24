@@ -183,7 +183,7 @@ func (bh *BrokerHandler) S3(c *gin.Context) {
 		bh.deny(c, bs.id, "s3", hosts[0], err.Error())
 		return
 	}
-	if _, ok := bh.h.consumeStep(c, bs.id, req.stepTicket, "s3_"+op); !ok {
+	if _, ok := bh.h.consumeStep(c, bs.session, req.stepTicket, "s3_"+op); !ok {
 		return
 	}
 
@@ -351,7 +351,7 @@ func (bh *BrokerHandler) Query(c *gin.Context) {
 		bh.deny(c, bs.id, "postgres", host, err.Error())
 		return
 	}
-	if _, ok := bh.h.consumeStep(c, bs.id, req.stepTicket, "pg_"+mode); !ok {
+	if _, ok := bh.h.consumeStep(c, bs.session, req.stepTicket, "pg_"+mode); !ok {
 		return
 	}
 	body, err := runPostgres(c.Request.Context(), dsn, mode, req.SQL)
@@ -470,7 +470,7 @@ func (bh *BrokerHandler) Mongo(c *gin.Context) {
 		bh.deny(c, bs.id, "mongo", host, err.Error())
 		return
 	}
-	if _, ok := bh.h.consumeStep(c, bs.id, req.stepTicket, "mongo_"+op); !ok {
+	if _, ok := bh.h.consumeStep(c, bs.session, req.stepTicket, "mongo_"+op); !ok {
 		return
 	}
 	body, err := runMongo(c.Request.Context(), uri, req, op)
@@ -657,7 +657,7 @@ func (bh *BrokerHandler) GitHub(c *gin.Context) {
 		bh.deny(c, bs.id, "github", host, err.Error())
 		return
 	}
-	if _, ok := bh.h.consumeStep(c, bs.id, req.stepTicket, "github_"+action); !ok {
+	if _, ok := bh.h.consumeStep(c, bs.session, req.stepTicket, "github_"+action); !ok {
 		return
 	}
 	token, ok := bh.secret(c, req.Secret)

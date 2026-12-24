@@ -172,8 +172,30 @@ their own credentials (`s3_put_object`, database writes, and similar) call
 `MCP_REQUIRE_STEP=true`. Those tools need a `session_id` argument or
 `MCP_STEP_SESSION_ID`.
 
+A session created while enforcement is on stays enforced when `STEP_ENFORCE`
+is turned off later, because its evidence says so. In a steps-only session a
+file upload needs no step: there is no container, the file is a record.
+
+A sandbox without a network can change nothing but its own workspace. With
+`STEP_ENFORCE_OFFLINE=false`, runs and file writes there need no step, and the
+session is recorded with `step_enforce: false`. This is for scripts that reach
+other systems only through a gateway that declares and spends the steps itself.
+
 When enforcement is on, a run may not request `secrets`. Use fetch so the
 credential stays in the API.
+
+## Who approves
+
+A step the policy answers with `approval_required` waits in the approval queue
+and pauses the session. In a steps-only session, uploads of its log and steps
+that were allowed go on; there is no container to freeze.
+
+By default an approval in VaultRun lets the step through, also when the policy
+still asks for a person. When the policy service decides who may approve, set
+`STEP_APPROVALS=policy`: then only the policy's own answer lets the step
+through, and the link in the approval webhook can stop the session but not
+approve or deny. A name typed on such a link proves nothing about who typed it,
+so VaultRun records it as `name (typed on the approval link)`.
 
 ## MCP
 

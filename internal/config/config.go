@@ -137,6 +137,14 @@ type AuthConfig struct {
 	StepPolicyVerifyResponse bool
 	// STEP_ENFORCE: runs, file writes and fetches need an unused allowed step_id.
 	StepEnforce bool
+	// STEP_ENFORCE_OFFLINE=false: with STEP_ENFORCE, runs and file writes in a
+	// sandbox without a network need no step. Such a session is recorded as
+	// not enforced, so its evidence stays advisory.
+	StepOfflineFree bool
+	// STEP_APPROVALS=policy: only the step policy's own answer lets a step
+	// through that waits for a person. Empty or "queue": an approval in
+	// VaultRun does too.
+	StepApprovals string
 	// STEP_TTL_SECONDS: unused allowed steps older than this cannot be consumed. 0 = no expiry.
 	StepTTLSeconds int
 	// APPROVAL_WEBHOOK_URL receives a POST when a step starts waiting for a person.
@@ -346,6 +354,8 @@ func Load() (*Config, error) {
 			}(),
 			StepPolicyVerifyResponse: func() bool { v, _ := strconv.ParseBool(getEnv("STEP_POLICY_VERIFY_RESPONSE", "false")); return v }(),
 			StepEnforce:              func() bool { v, _ := strconv.ParseBool(getEnv("STEP_ENFORCE", "false")); return v }(),
+			StepOfflineFree:          func() bool { v, err := strconv.ParseBool(getEnv("STEP_ENFORCE_OFFLINE", "true")); return err == nil && !v }(),
+			StepApprovals:            strings.ToLower(strings.TrimSpace(getEnv("STEP_APPROVALS", ""))),
 			StepTTLSeconds:           envNonNegInt("STEP_TTL_SECONDS", 0),
 			ApprovalWebhookURL:       getEnv("APPROVAL_WEBHOOK_URL", ""),
 			ApprovalPublicURL:        getEnv("APPROVAL_PUBLIC_URL", ""),
@@ -426,6 +436,11 @@ func Load() (*Config, error) {
 		},
 	}
 
+	switch cfg.Auth.StepApprovals {
+	case "", "queue", "policy":
+	default:
+		return nil, fmt.Errorf("STEP_APPROVALS must be queue or policy, not %q", cfg.Auth.StepApprovals)
+	}
 	if err := ValidateDBSSLMode(cfg.Database.SSLMode); err != nil {
 		return nil, err
 	}

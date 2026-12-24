@@ -115,7 +115,7 @@ func (fh *FetchHandler) Fetch(c *gin.Context) {
 			}
 		}
 	}
-	if _, ok := fh.h.consumeStep(c, sessionID, req.stepTicket, "fetch"); !ok {
+	if _, ok := fh.h.consumeStep(c, session, req.stepTicket, "fetch"); !ok {
 		return
 	}
 

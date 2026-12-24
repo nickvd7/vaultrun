@@ -47,6 +47,26 @@ func (h *Hub) refuseFrozen(c *gin.Context, session *models.Session) bool {
 	return false
 }
 
+// refuseFrozenSandbox is refuseFrozen for what may go on in a paused
+// steps-only session. It has no container to freeze: its log belongs in the
+// evidence while a person thinks, and a step that was allowed may be spent.
+func (h *Hub) refuseFrozenSandbox(c *gin.Context, session *models.Session) bool {
+	if session.StepsOnly && session.StoppedAt == nil {
+		return false
+	}
+	return h.refuseFrozen(c, session)
+}
+
+// approvalsFollowPolicy reports whether only the step policy's own answer lets
+// a waiting step through (STEP_APPROVALS=policy).
+func (h *Hub) approvalsFollowPolicy() bool {
+	return h.cfg != nil && h.cfg.Auth.StepApprovals == "policy"
+}
+
+// linkName is how a decision through a link is recorded: anyone who holds the
+// link can type any name.
+func linkName(typed string) string { return typed + " (typed on the approval link)" }
+
 func (h *Hub) pauseForApproval(ctx context.Context, session *models.Session, actor string, approvalID uuid.UUID) *uuid.UUID {
 	var snapID *uuid.UUID
 	if h.ws != nil && !session.StepsOnly {
@@ -209,6 +229,19 @@ func (ah *ApprovalsHandler) decide(c *gin.Context, approve bool, viaToken bool) 
 			c.JSON(http.StatusBadRequest, gin.H{"error": "decided_by is required"})
 			return
 		}
+		if actor == a.RequestedBy {
+			c.JSON(http.StatusForbidden, gin.H{"error": approvals.ErrFourEyes.Error()})
+			return
+		}
+		if len(actor) > 200 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "decided_by is too long"})
+			return
+		}
+		if ah.h.approvalsFollowPolicy() {
+			c.JSON(http.StatusForbidden, gin.H{"error": "decide this in the policy service, with your own login; the link can only stop the session"})
+			return
+		}
+		actor = linkName(actor)
 	} else {
 		if _, ok := ah.h.checkSessionAccess(c, a.SessionID, models.OrgRoleExecutor); !ok {
 			return
@@ -282,6 +315,8 @@ func (ah *ApprovalsHandler) LinkAbort(c *gin.Context) {
 	actor := strings.TrimSpace(req.DecidedBy)
 	if actor == "" {
 		actor = "approval-link"
+	} else {
+		actor = linkName(actor)
 	}
 	ah.h.abortSession(c, a.SessionID, actor, strings.TrimSpace(req.Reason))
 }

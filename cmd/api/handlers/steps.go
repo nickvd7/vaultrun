@@ -87,6 +87,8 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 		approvalID = sh.settleApproval(c, session, rec, actor)
 	} else if rec.Allowed {
 		sh.consumeMatchingApproval(c, session, rec)
+	} else {
+		sh.closeRejected(c, session, rec)
 	}
 	action := models.ActionStepAllowed
 	switch {
@@ -160,7 +162,9 @@ func (sh *StepsHandler) settleApproval(c *gin.Context, session *models.Session, 
 		_, _ = sh.h.db.ExecContext(ctx, `UPDATE session_steps SET approval_required = false, reason = $1 WHERE id = $2`, rec.Reason, rec.ID)
 		return ""
 	}
-	if approved, err := approvals.UnusedApproved(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest); err != nil {
+	if sh.h.approvalsFollowPolicy() {
+		// The policy still says a person has to decide, so nobody it accepts has.
+	} else if approved, err := approvals.UnusedApproved(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest); err != nil {
 		slog.Error("load approved approval", "err", err)
 	} else if approved != nil {
 		if err := approvals.Consume(ctx, sh.h.db, approved.ID); err == nil {
@@ -242,6 +246,34 @@ func (sh *StepsHandler) consumeMatchingApproval(c *gin.Context, session *models.
 	sh.h.resumeAfterApproval(ctx, session.ID, approved.DecidedBy)
 }
 
+// closeRejected closes the queue item of a step whose approval a person
+// refused in the policy service, so that the session does not stay paused.
+func (sh *StepsHandler) closeRejected(c *gin.Context, session *models.Session, rec *steps.Record) {
+	a := policy.ApprovalFromDetails(rec.Details)
+	if a == nil || a.Status != "rejected" {
+		return
+	}
+	ctx := c.Request.Context()
+	digest := approvals.Digest(session.ID, rec.CaseID, rec.Activity, rec.Args)
+	pending, err := approvals.Pending(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest)
+	if err != nil {
+		slog.Error("load pending approval", "err", err)
+		return
+	}
+	if pending == nil {
+		return
+	}
+	by := a.By
+	if by == "" {
+		by = "policy"
+	}
+	if _, err := approvals.Decide(ctx, sh.h.db, pending.ID, false, by, a.Note, true); err != nil {
+		slog.Error("close rejected approval", "err", err)
+		return
+	}
+	sh.h.resumeAfterApproval(ctx, session.ID, by)
+}
+
 type useStepRequest struct {
 	stepTicket
 	Effect string `json:"effect"`
@@ -259,7 +291,7 @@ func (sh *StepsHandler) Use(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if sh.h.refuseFrozen(c, session) {
+	if sh.h.refuseFrozenSandbox(c, session) {
 		return
 	}
 	var req useStepRequest
@@ -275,7 +307,7 @@ func (sh *StepsHandler) Use(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "effect too long"})
 		return
 	}
-	rec, ok := sh.h.consumeStep(c, sessionID, req.stepTicket, effect)
+	rec, ok := sh.h.consumeStep(c, session, req.stepTicket, effect)
 	if !ok {
 		return
 	}

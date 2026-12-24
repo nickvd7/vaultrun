@@ -194,8 +194,9 @@ type Session struct {
 	// StepsOnly sessions have no container: they only record business steps
 	// (step policy) and files, and idle cleanup does not stop them (migration 027).
 	StepsOnly bool `db:"steps_only" json:"steps_only,omitempty"`
-	// StepEnforce is STEP_ENFORCE at session creation. Evidence uses this, not
-	// the setting at export time.
+	// StepEnforce is whether effects in this session need a step, decided at
+	// creation. It stays in force when STEP_ENFORCE is turned off later, and
+	// evidence uses this, not the setting at export time.
 	StepEnforce bool `db:"step_enforce" json:"step_enforce"`
 
 	// Session Replay (migration 011). Checkpoints are only recorded when

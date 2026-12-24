@@ -446,7 +446,7 @@ func (h *TemplateHandler) CreateSessionFromTemplate(c *gin.Context) {
 		Labels:         models.JSONB{},
 		AllowedHosts:   models.StringArray(tmpl.Network.AllowedHosts),
 		CreatedBy:      actor,
-		StepEnforce:    h.hub.stepEnforce(),
+		StepEnforce:    h.hub.enforceNew(tmpl.Network.Enabled, false),
 		OrgID:          orgID,
 		TemplateID:     &templateID,
 		CreatedAt:      now,

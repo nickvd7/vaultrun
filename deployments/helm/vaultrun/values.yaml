@@ -1,0 +1,43 @@
+image:
+  api: vaultrun-api:local
+  mcp: vaultrun-mcp:local
+  frontend: vaultrun-frontend:local
+  pullPolicy: IfNotPresent
+
+api:
+  masterKey: ""
+  auditHmacKey: ""
+  stepEnforce: true
+  secretsProvider: env
+  replicaCount: 1
+
+postgres:
+  enabled: true
+  password: ""
+  database: vaultrun
+  user: vaultrun
+
+redis:
+  enabled: true
+  password: ""
+
+mcp:
+  enabled: true
+  authToken: ""
+  publicBaseURL: ""
+  oauthClientID: ""
+  oauthClientSecret: ""
+  apiKey: ""
+  broker: true
+  requireStep: true
+
+# Sandboxes need a Docker daemon. Leave host empty to mount the node socket
+# through the docker guard. Set host to tcp://docker-host:2375 when the
+# cluster nodes do not run Docker, which is the case on stock DOKS.
+docker:
+  host: ""
+  socketPath: /var/run/docker.sock
+  guardImage: vaultrun-docker-guard:local
+
+workspace:
+  hostPath: /var/lib/vaultrun/workspaces

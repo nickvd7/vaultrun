@@ -15,6 +15,7 @@ type Config struct {
 	Docker        DockerConfig
 	Workspace     WorkspaceConfig
 	Auth          AuthConfig
+	Broker        BrokerConfig
 	Observability ObservabilityConfig
 	SSO           SSOConfig
 	MultiRegion   MultiRegionConfig
@@ -138,6 +139,14 @@ type AuthConfig struct {
 	StepEnforce bool
 	// STEP_TTL_SECONDS: unused allowed steps older than this cannot be consumed. 0 = no expiry.
 	StepTTLSeconds int
+}
+
+// BrokerConfig is where the API sends credentialed S3 calls.
+// Callers cannot choose the endpoint.
+type BrokerConfig struct {
+	S3Region         string // BROKER_S3_REGION (default us-east-1)
+	S3Endpoint       string // BROKER_S3_ENDPOINT, for MinIO or another S3-compatible host
+	S3ForcePathStyle bool   // BROKER_S3_FORCE_PATH_STYLE
 }
 
 // SSOConfig holds configuration for OIDC and SAML SSO providers.
@@ -328,6 +337,11 @@ func Load() (*Config, error) {
 			StepPolicyVerifyResponse: func() bool { v, _ := strconv.ParseBool(getEnv("STEP_POLICY_VERIFY_RESPONSE", "false")); return v }(),
 			StepEnforce:              func() bool { v, _ := strconv.ParseBool(getEnv("STEP_ENFORCE", "false")); return v }(),
 			StepTTLSeconds:           envNonNegInt("STEP_TTL_SECONDS", 0),
+		},
+		Broker: BrokerConfig{
+			S3Region:         getEnv("BROKER_S3_REGION", "us-east-1"),
+			S3Endpoint:       getEnv("BROKER_S3_ENDPOINT", ""),
+			S3ForcePathStyle: envBool("BROKER_S3_FORCE_PATH_STYLE"),
 		},
 		SSO: func() SSOConfig {
 			oidcIssuer := getEnv("OIDC_ISSUER_URL", "")

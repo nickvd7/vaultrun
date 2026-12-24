@@ -138,7 +138,10 @@ func (s *server) lambdaOrErr() (*lambda.Client, error) {
 
 // ── S3 tool handlers ──────────────────────────────────────────────────────────
 
-func (s *server) toolS3ListBuckets(ctx context.Context) (mcpToolResult, error) {
+func (s *server) toolS3ListBuckets(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerS3(ctx, args, "list_buckets")
+	}
 	client, err := s.s3OrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -165,6 +168,9 @@ func (s *server) toolS3ListBuckets(ctx context.Context) (mcpToolResult, error) {
 }
 
 func (s *server) toolS3ListObjects(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerS3(ctx, args, "list")
+	}
 	client, err := s.s3OrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -217,6 +223,9 @@ func (s *server) toolS3ListObjects(ctx context.Context, args map[string]string) 
 }
 
 func (s *server) toolS3GetObject(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerS3(ctx, args, "get")
+	}
 	client, err := s.s3OrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -249,6 +258,9 @@ func (s *server) toolS3GetObject(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolS3PutObject(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerS3(ctx, args, "put")
+	}
 	if err := s.consumeMCPStep(ctx, args, "s3_put_object"); err != nil {
 		return mcpToolResult{}, err
 	}
@@ -280,6 +292,9 @@ func (s *server) toolS3PutObject(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolS3DeleteObject(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerS3(ctx, args, "delete")
+	}
 	if err := s.consumeMCPStep(ctx, args, "s3_delete_object"); err != nil {
 		return mcpToolResult{}, err
 	}
@@ -303,6 +318,9 @@ func (s *server) toolS3DeleteObject(ctx context.Context, args map[string]string)
 }
 
 func (s *server) toolS3HeadObject(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerS3(ctx, args, "head")
+	}
 	client, err := s.s3OrErr()
 	if err != nil {
 		return mcpToolResult{}, err

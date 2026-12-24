@@ -388,10 +388,32 @@ func buildHTTPEngine(srv *server, cfg httpConfig) *gin.Engine {
 		r.GET("/metrics", metricsHandler)
 	}
 
+	publicBase := "http://localhost" + cfg.port
+	if v := os.Getenv("MCP_PUBLIC_BASE_URL"); v != "" {
+		publicBase = v
+	}
+	apiBase := ""
+	if srv.client != nil {
+		apiBase = srv.client.baseURL
+	}
+	oauthServer := oauthASFromEnv(apiBase, publicBase)
+	if oauthServer != nil && !oauthCfg.prmEnabled() {
+		oauthCfg.issuers = []string{oauthServer.issuer}
+		oauthCfg.resourceURL = strings.TrimRight(publicBase, "/") + "/mcp"
+	}
 	if oauthCfg.prmEnabled() {
 		meta := oauthCfg.metadata()
 		r.GET(oauthCfg.metadataPath, gin.WrapH(auth.ProtectedResourceMetadataHandler(meta)))
 		slog.Info("vaultrun-mcp: OAuth PRM enabled", "resource", oauthCfg.resourceURL, "issuers", oauthCfg.issuers)
+	}
+	if oauthServer != nil {
+		r.GET("/.well-known/oauth-authorization-server", func(c *gin.Context) {
+			c.JSON(http.StatusOK, oauthServer.metadata())
+		})
+		r.GET("/oauth/authorize", gin.WrapF(oauthServer.handleAuthorize))
+		r.POST("/oauth/authorize", gin.WrapF(oauthServer.handleAuthorize))
+		r.POST("/oauth/token", gin.WrapF(oauthServer.handleToken))
+		slog.Info("vaultrun-mcp: per-user OAuth enabled", "issuer", oauthServer.issuer)
 	}
 
 	appsEnabled := os.Getenv("MCP_APPS_ENABLED") != "false"
@@ -447,7 +469,9 @@ func buildHTTPEngine(srv *server, cfg httpConfig) *gin.Engine {
 		innerMCP.ServeHTTP(w, r)
 	}))
 
-	useSDKAuth := oauthCfg.introspectionURL != "" || oauthCfg.prmEnabled()
+	// The built-in authorization server issues its own tokens. Those are
+	// checked below, not by the SDK introspection middleware.
+	useSDKAuth := oauthServer == nil && (oauthCfg.introspectionURL != "" || oauthCfg.prmEnabled())
 	var mcpHandler http.Handler = streamable
 	if useSDKAuth {
 		mcpHandler = newBearerAuthMiddleware(oauthCfg)(streamable)
@@ -459,13 +483,26 @@ func buildHTTPEngine(srv *server, cfg httpConfig) *gin.Engine {
 			c.Next()
 			return
 		}
+		path := c.Request.URL.Path
+		if path == "/oauth/authorize" || path == "/oauth/token" || path == "/.well-known/oauth-authorization-server" || path == "/.well-known/oauth-protected-resource" {
+			c.Next()
+			return
+		}
 		// /mcp is authenticated by the SDK bearer middleware when OAuth is on.
-		if useSDKAuth && (c.Request.URL.Path == "/mcp" || strings.HasPrefix(c.Request.URL.Path, "/mcp/")) {
+		if useSDKAuth && (path == "/mcp" || strings.HasPrefix(path, "/mcp/")) {
 			c.Next()
 			return
 		}
 		header := c.GetHeader("Authorization")
 		token := strings.TrimPrefix(header, "Bearer ")
+		if oauthServer != nil {
+			if key, ok := oauthServer.lookup(token); ok {
+				ctx := context.WithValue(c.Request.Context(), apiKeyCtxKey{}, key)
+				c.Request = c.Request.WithContext(ctx)
+				c.Next()
+				return
+			}
+		}
 		if subtle.ConstantTimeCompare([]byte(token), []byte(authToken)) != 1 {
 			if oauthCfg.prmEnabled() {
 				c.Header("WWW-Authenticate", fmt.Sprintf(`Bearer FAKESECRET_g3h4i5j6k7l8m9n0o1p2="%s"`, oauthCfg.metadataURL()))

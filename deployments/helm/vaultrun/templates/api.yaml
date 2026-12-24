@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-api
+spec:
+  replicas: {{ .Values.api.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-api
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-api
+    spec:
+      containers:
+        - name: api
+          image: {{ .Values.image.api | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-vaultrun
+                  key: postgres-password
+            - name: DATABASE_URL
+              value: {{ printf "postgres://%s:$(POSTGRES_PASSWORD)@%s-postgres:5432/%s?sslmode=disable" .Values.postgres.user .Release.Name .Values.postgres.database | quote }}
+            - name: REDIS_ADDR
+              value: {{ printf "%s-redis:6379" .Release.Name | quote }}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-vaultrun
+                  key: redis-password
+            - name: MASTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-vaultrun
+                  key: master-api-key
+            - name: AUDIT_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-vaultrun
+                  key: audit-hmac-key
+            - name: STEP_ENFORCE
+              value: {{ .Values.api.stepEnforce | quote }}
+            - name: SECRETS_PROVIDER
+              value: {{ .Values.api.secretsProvider | quote }}
+            - name: VAULTRUN_INSECURE_DEV
+              value: "true"
+            - name: WORKSPACE_BASE_DIR
+              value: {{ .Values.workspace.hostPath | quote }}
+            - name: DOCKER_HOST_WORKSPACE_BASE_DIR
+              value: {{ .Values.workspace.hostPath | quote }}
+            - name: DOCKER_HOST
+              value: {{ ternary .Values.docker.host "unix:///var/run/docker.sock" (ne .Values.docker.host "") | quote }}
+            - name: MIGRATIONS_PATH
+              value: /app/migrations
+          volumeMounts:
+            - name: workspace
+              mountPath: {{ .Values.workspace.hostPath }}
+            {{- if eq .Values.docker.host "" }}
+            - name: docker-sock
+              mountPath: /var/run/docker.sock
+            {{- end }}
+      volumes:
+        - name: workspace
+          hostPath:
+            path: {{ .Values.workspace.hostPath }}
+            type: DirectoryOrCreate
+        {{- if eq .Values.docker.host "" }}
+        - name: docker-sock
+          hostPath:
+            path: {{ .Values.docker.socketPath }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-api
+spec:
+  selector:
+    app: {{ .Release.Name }}-api
+  ports:
+    - port: 8080
+      targetPort: 8080

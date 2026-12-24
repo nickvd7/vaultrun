@@ -825,6 +825,54 @@ paths:
         "403": { description: Step required or not usable }
         "401": { $ref: '#/components/responses/Unauthorized' }
 
+  /api/v1/sessions/{id}/s3:
+    post:
+      tags: [sessions]
+      summary: Run an S3 operation from the API
+      description: The access key stays in named secrets. The S3 host must be in the session allowed_hosts.
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        "200": { description: Operation result }
+        "403": { description: Host not allowed or step refused }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/sessions/{id}/query:
+    post:
+      tags: [sessions]
+      summary: Run Postgres SQL from the API
+      description: The DSN stays in a named secret. The database host must be in allowed_hosts.
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        "200": { description: Query result }
+        "403": { description: Host not allowed or step refused }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/sessions/{id}/mongo:
+    post:
+      tags: [sessions]
+      summary: Run a MongoDB operation from the API
+      description: The URI stays in a named secret. The database host must be in allowed_hosts.
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        "200": { description: Operation result }
+        "403": { description: Host not allowed or step refused }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/sessions/{id}/github:
+    post:
+      tags: [sessions]
+      summary: Call GitHub from the API
+      description: The token stays in a named secret. api.github.com must be in allowed_hosts.
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        "200": { description: GitHub result }
+        "403": { description: Host not allowed or step refused }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
   /api/v1/sessions/{id}/fetch:
     post:
       tags: [sessions]

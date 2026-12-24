@@ -34,7 +34,7 @@ It has no container, so commands answer `409`. Steps, files, the audit chain and
 | `STEP_POLICY_TOKEN` | — | Sent as `Authorization: Bearer <token>`, for endpoints with their own API keys. |
 | `STEP_POLICY_TIMEOUT_MS` | `2000` | Per-request timeout. |
 | `STEP_POLICY_VERIFY_RESPONSE` | `false` | Deny every step whose answer is not signed for its request (see below). Needs `STEP_POLICY_SECRET`. |
-| `STEP_ENFORCE` | `false` | Runs, file writes/deletes and fetches need an unused allowed `step_id`. Off by default so existing callers keep working. |
+| `STEP_ENFORCE` | `false` | Runs, file writes/deletes and fetches need an unused allowed `step_id`. The process default stays off so the quickstart keeps working. `make prod-env`, the DigitalOcean overlay and the Helm chart turn it on. |
 | `STEP_TTL_SECONDS` | `0` | Unused allowed steps older than this cannot be spent. `0` = no expiry. |
 
 An enterprise overlay may supply its own hook instead (`enterpriseHooks.stepHook`, `policy.StepHook`).
@@ -118,6 +118,10 @@ agent declares the same step again and the policy answers `"allowed": true`.
 | `GET` | `/api/v1/sessions/:id/steps?case_id=&limit=` | viewer | List declarations, denials included. |
 | `POST` | `/api/v1/sessions/:id/steps/use` | executor | Spend an unused allowed step on an effect that does not go through `/run` (MCP tools that talk to S3, and similar). |
 | `POST` | `/api/v1/sessions/:id/fetch` | executor | Call an HTTPS URL from the API. Host must be in `allowed_hosts`. A named secret is attached here and redacted from the response. |
+| `POST` | `/api/v1/sessions/:id/s3` | executor | S3 call from the API. The access key stays in a named secret. |
+| `POST` | `/api/v1/sessions/:id/query` | executor | Postgres query or statement. The DSN stays in a named secret. |
+| `POST` | `/api/v1/sessions/:id/mongo` | executor | MongoDB operation. The URI stays in a named secret. |
+| `POST` | `/api/v1/sessions/:id/github` | executor | GitHub comment or default branch. The token stays in a named secret. |
 
 Request: `{"activity": "pay out", "case_id": "claim-42", "args": {"amount": 1200}}`. `case_id` defaults to the session id. Limits: activity and case_id 200 characters, args 16 KB, 1000 steps per case. NUL characters (U+0000) are refused with `400`, so every accepted attempt can be stored and audited. A policy reason is cut to 500 bytes on a character boundary.
 

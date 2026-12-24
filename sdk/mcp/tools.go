@@ -822,7 +822,7 @@ func (s *server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	case "fs_delete_file":
 		return s.toolFsDeleteFile(ctx, args)
 	case "s3_list_buckets":
-		return s.toolS3ListBuckets(ctx)
+		return s.toolS3ListBuckets(ctx, args)
 	case "s3_list_objects":
 		return s.toolS3ListObjects(ctx, args)
 	case "s3_get_object":
@@ -1459,8 +1459,10 @@ func (s *server) toolGetSessionLogs(ctx context.Context, args map[string]string)
 // ---------------------------------------------------------------------------
 
 func (s *server) toolRunGithubRepo(ctx context.Context, args map[string]string) (mcpToolResult, error) {
-	if err := s.consumeMCPStep(ctx, args, "run_github_repo"); err != nil {
-		return mcpToolResult{}, err
+	if !(brokerEnabled() && strings.TrimSpace(args["branch"]) == "") {
+		if err := s.consumeMCPStep(ctx, args, "run_github_repo"); err != nil {
+			return mcpToolResult{}, err
+		}
 	}
 	repoArg := args["repo"]
 	commandsArg := args["commands"]
@@ -1506,12 +1508,36 @@ func (s *server) toolRunGithubRepo(ctx context.Context, args map[string]string) 
 		}
 	} else {
 		// Get default branch from GitHub API.
-		gc := newGithubClient(token)
-		b, err := gc.defaultBranch(ctx, owner, repo)
-		if err != nil {
-			branch = "main" // fallback
-		} else {
+		var b string
+		var err error
+		if brokerEnabled() {
+			secret, secErr := brokerSecret("MCP_BROKER_GITHUB_SECRET", "GITHUB_TOKEN")
+			if secErr != nil {
+				return mcpToolResult{}, secErr
+			}
+			body := map[string]any{
+				"secret": secret, "action": "default_branch", "owner": owner, "repo": repo,
+			}
+			if tickErr := brokerTicket(args, body); tickErr != nil {
+				return mcpToolResult{}, tickErr
+			}
+			sessionID, sessErr := brokerSession(args)
+			if sessErr != nil {
+				return mcpToolResult{}, sessErr
+			}
+			b, err = s.client.Broker(ctx, sessionID, "/github", body)
+			if err != nil {
+				return mcpToolResult{}, err
+			}
 			branch = b
+		} else {
+			gc := newGithubClient(token)
+			b, err = gc.defaultBranch(ctx, owner, repo)
+			if err != nil {
+				branch = "main" // fallback
+			} else {
+				branch = b
+			}
 		}
 	}
 
@@ -1541,7 +1567,7 @@ func (s *server) toolRunGithubRepo(ctx context.Context, args map[string]string) 
 	cloneEnv := map[string]string{
 		"GIT_TERMINAL_PROMPT": "0",
 	}
-	if token != "" {
+	if token != "" && !brokerEnabled() {
 		cloneEnv["GIT_CONFIG_COUNT"] = "1"
 		cloneEnv["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
 		cloneEnv["GIT_CONFIG_VALUE_0"] = "Authorization: Bearer " + token
@@ -1633,8 +1659,10 @@ func (s *server) toolRunGithubRepo(ctx context.Context, args map[string]string) 
 }
 
 func (s *server) toolGithubPostComment(ctx context.Context, args map[string]string) (mcpToolResult, error) {
-	if err := s.consumeMCPStep(ctx, args, "github_post_comment"); err != nil {
-		return mcpToolResult{}, err
+	if !brokerEnabled() {
+		if err := s.consumeMCPStep(ctx, args, "github_post_comment"); err != nil {
+			return mcpToolResult{}, err
+		}
 	}
 	repoArg := args["repo"]
 	numberStr := args["number"]
@@ -1661,6 +1689,24 @@ func (s *server) toolGithubPostComment(ctx context.Context, args map[string]stri
 	number, err := strconv.Atoi(numberStr)
 	if err != nil || number <= 0 || number > 100_000_000 {
 		return mcpToolResult{}, fmt.Errorf("number must be a positive integer (1–100000000)")
+	}
+
+	if brokerEnabled() {
+		secret, err := brokerSecret("MCP_BROKER_GITHUB_SECRET", "GITHUB_TOKEN")
+		if err != nil {
+			return mcpToolResult{}, err
+		}
+		result, err := s.brokerCall(ctx, args, "/github", map[string]any{
+			"secret": secret, "action": "comment", "owner": owner, "repo": repo,
+			"number": number, "body": body,
+		})
+		if err != nil {
+			return mcpToolResult{}, err
+		}
+		if len(result.Content) > 0 {
+			result.Content[0].Text = "Comment posted: " + result.Content[0].Text
+		}
+		return result, nil
 	}
 
 	gc := newGithubClient(s.githubToken)

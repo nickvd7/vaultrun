@@ -271,7 +271,10 @@ At the per-actor session limit the API answers 429.
 | `STEP_POLICY_TOKEN` | | Sent as `Authorization: Bearer <token>` so the policy endpoint can authenticate VaultRun with its own API key (e.g. a Praitos API key). |
 | `STEP_POLICY_TIMEOUT_MS` | `2000` | Timeout for one step policy request; a timeout denies the step. |
 | `STEP_POLICY_VERIFY_RESPONSE` | `false` | Deny every step whose answer lacks a valid `X-VaultRun-Response-Signature` (HMAC over the request signature and the answer). Needs `STEP_POLICY_SECRET`; startup fails without it. |
-| `STEP_ENFORCE` | `false` | Require an unused allowed `step_id` on runs, file writes/deletes and fetches. Case and args must match the declaration. A step is spent once. See [features/step-policy.md](features/step-policy.md). |
+| `STEP_ENFORCE` | `false` | Require an unused allowed `step_id` on runs, file writes/deletes and fetches. Case and args must match the declaration. A step is spent once. The quickstart leaves this off. `make prod-env`, the DigitalOcean overlay and the Helm chart turn it on. See [features/step-policy.md](features/step-policy.md). |
+| `BROKER_S3_REGION` | `us-east-1` | Region for brokered S3 calls. |
+| `BROKER_S3_ENDPOINT` | | Optional S3-compatible endpoint. Callers cannot override it. |
+| `BROKER_S3_FORCE_PATH_STYLE` | `false` | Path-style S3 addressing for the broker. |
 | `STEP_TTL_SECONDS` | `0` | Unused allowed steps older than this cannot be spent. `0` = no expiry. |
 
 ---

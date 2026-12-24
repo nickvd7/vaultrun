@@ -84,6 +84,9 @@ func parseDocument(raw string) (bson.D, error) {
 }
 
 func (s *server) toolMongoFind(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerMongo(ctx, args, "find")
+	}
 	db, err := s.mongoOrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -129,6 +132,9 @@ func (s *server) toolMongoFind(ctx context.Context, args map[string]string) (mcp
 }
 
 func (s *server) toolMongoInsertOne(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerMongo(ctx, args, "insert")
+	}
 	if err := s.consumeMCPStep(ctx, args, "mongo_insert_one"); err != nil {
 		return mcpToolResult{}, err
 	}
@@ -156,6 +162,9 @@ func (s *server) toolMongoInsertOne(ctx context.Context, args map[string]string)
 }
 
 func (s *server) toolMongoUpdate(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerMongo(ctx, args, "update")
+	}
 	if err := s.consumeMCPStep(ctx, args, "mongo_update"); err != nil {
 		return mcpToolResult{}, err
 	}
@@ -198,6 +207,9 @@ func (s *server) toolMongoUpdate(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolMongoDelete(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerMongo(ctx, args, "delete")
+	}
 	if err := s.consumeMCPStep(ctx, args, "mongo_delete"); err != nil {
 		return mcpToolResult{}, err
 	}
@@ -232,6 +244,9 @@ func (s *server) toolMongoDelete(ctx context.Context, args map[string]string) (m
 }
 
 func (s *server) toolMongoAggregate(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerMongo(ctx, args, "aggregate")
+	}
 	db, err := s.mongoOrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -271,6 +286,9 @@ func (s *server) toolMongoAggregate(ctx context.Context, args map[string]string)
 }
 
 func (s *server) toolMongoCollections(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return s.brokerMongo(ctx, args, "collections")
+	}
 	db, err := s.mongoOrErr()
 	if err != nil {
 		return mcpToolResult{}, err
@@ -289,6 +307,9 @@ func (s *server) toolMongoCollections(ctx context.Context, args map[string]strin
 // collection, infers field types from the BSON data, and generates a
 // Mongoose schema as JavaScript code.
 func (s *server) toolMongoGenerateMongoose(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		return mcpToolResult{}, fmt.Errorf("mongo_generate_mongoose is not available when MCP_BROKER=true; use mongo_find")
+	}
 	db, err := s.mongoOrErr()
 	if err != nil {
 		return mcpToolResult{}, err

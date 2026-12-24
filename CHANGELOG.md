@@ -8,6 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Security
+- **Production step enforcement.** `make prod-env`, the DigitalOcean Compose overlay and the Helm chart set `STEP_ENFORCE=true`. The process default stays `false` so the quickstart keeps working.
+- **Credential broker for S3, Postgres, MongoDB and GitHub.** `POST /sessions/:id/s3`, `/query`, `/mongo` and `/github` keep the secret in the API. With `MCP_BROKER=true`, the matching MCP tools call those endpoints and the MCP process does not load the credentials.
 - **Steps are spent on the effect.** With `STEP_ENFORCE=true`, a run, file write or fetch needs an unused allowed `step_id` whose case and args match. The step is marked used once. MCP tools that bypass the API spend the step through `POST /sessions/:id/steps/use`. Off by default. See [docs/features/step-policy.md](docs/features/step-policy.md).
 - **Fetch keeps the credential in the API.** `POST /sessions/:id/fetch` calls an HTTPS URL whose host is in the session `allowed_hosts`, attaches a named secret, and redacts it from the response. With `STEP_ENFORCE`, runs may not inject secrets into the sandbox.
 
@@ -17,6 +19,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP tool `http_fetch` (75 tools; 81 with Flowd).
 - Evidence packs include declared steps: the decision, and when the effect ran, `used_at`, `used_effect` and `used_by`. A fetch step also records the host. Credentials stay out of the pack.
 - Droplet/Compose notes and DigitalOcean Action Gateway setup for `vaultrun-mcp` over HTTPS with a Bearer token.
+- Helm chart in `deployments/helm/vaultrun`, with notes for DOKS in [docs/doks.md](docs/doks.md).
+- MCP HTTP server can issue per-user OAuth tokens. Each user authorizes with a VaultRun API key. Action Gateway registration itself is still a step in the DigitalOcean team.
+- Optional Compose overlay `deployments/docker-compose.mcp.yml` for the HTTP MCP server.
 
 ---
 

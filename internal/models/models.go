@@ -77,6 +77,8 @@ const (
 	ActionStepRequired         = "step.required"
 	ActionFetchCompleted       = "fetch.completed"
 	ActionFetchDenied          = "fetch.denied"
+	ActionBrokerCompleted      = "broker.completed"
+	ActionBrokerDenied         = "broker.denied"
 
 	// Multi-agent collaboration actions
 	ActionAgentJoined          = "agent.joined"

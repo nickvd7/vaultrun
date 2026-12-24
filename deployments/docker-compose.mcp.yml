@@ -1,0 +1,34 @@
+# Optional HTTP MCP server for Action Gateway.
+#   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.mcp.yml up -d
+# Set MCP_AUTH_TOKEN, and for per-user OAuth also MCP_OAUTH_CLIENT_ID,
+# MCP_OAUTH_CLIENT_SECRET and MCP_PUBLIC_BASE_URL. See docs/digitalocean.md.
+services:
+  mcp:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.mcp
+    ports:
+      - "${MCP_BIND:-127.0.0.1}:${MCP_PUBLISH_PORT:-8090}:8090"
+    environment:
+      MCP_TRANSPORT: http
+      MCP_PORT: "8090"
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?MCP_AUTH_TOKEN must be set}
+      MCP_PUBLIC_BASE_URL: ${MCP_PUBLIC_BASE_URL:-}
+      MCP_OAUTH_CLIENT_ID: ${MCP_OAUTH_CLIENT_ID:-}
+      MCP_OAUTH_CLIENT_SECRET: ${MCP_OAUTH_CLIENT_SECRET:-}
+      MCP_OAUTH_REDIRECT_URIS: ${MCP_OAUTH_REDIRECT_URIS:-}
+      MCP_TLS_CERT: ${MCP_TLS_CERT:-}
+      MCP_TLS_KEY: ${MCP_TLS_KEY:-}
+      MCP_REQUIRE_STEP: ${MCP_REQUIRE_STEP:-true}
+      MCP_BROKER: ${MCP_BROKER:-true}
+      MCP_BROKER_S3_ACCESS_KEY_SECRET: ${MCP_BROKER_S3_ACCESS_KEY_SECRET:-AWS_ACCESS_KEY_ID}
+      MCP_BROKER_S3_SECRET_KEY_SECRET: ${MCP_BROKER_S3_SECRET_KEY_SECRET:-AWS_SECRET_ACCESS_KEY}
+      MCP_BROKER_PG_SECRET: ${MCP_BROKER_PG_SECRET:-PG_DSN}
+      MCP_BROKER_MONGO_SECRET: ${MCP_BROKER_MONGO_SECRET:-MONGO_URI}
+      MCP_BROKER_GITHUB_SECRET: ${MCP_BROKER_GITHUB_SECRET:-GITHUB_TOKEN}
+      VAULTRUN_BASE_URL: http://api:8080
+      VAULTRUN_API_KEY: ${VAULTRUN_API_KEY:?VAULTRUN_API_KEY must be set}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped

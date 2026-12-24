@@ -31,6 +31,13 @@ func newVaultRunClient(baseURL, apiKey string) *vaultRunClient {
 	}
 }
 
+func (c *vaultRunClient) keyFor(ctx context.Context) string {
+	if v, ok := ctx.Value(apiKeyCtxKey{}).(string); ok && v != "" {
+		return v
+	}
+	return c.apiKey
+}
+
 func (c *vaultRunClient) do(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	if c == nil {
 		return nil, fmt.Errorf("VaultRun API client not configured")
@@ -48,7 +55,7 @@ func (c *vaultRunClient) do(ctx context.Context, method, path string, body any) 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-Api-Key", c.apiKey)
+	req.Header.Set("X-Api-Key", c.keyFor(ctx))
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -273,7 +280,7 @@ func (c *vaultRunClient) UploadFile(ctx context.Context, sessionID, destPath, co
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-Api-Key", c.apiKey)
+	req.Header.Set("X-Api-Key", c.keyFor(ctx))
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 
 	resp, err := c.httpClient.Do(req)
@@ -497,6 +504,16 @@ func (c *vaultRunClient) UseStep(ctx context.Context, sessionID string, ticket s
 		body["step_args"] = ticket.StepArgs
 	}
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(sessionID)+"/steps/use", body, nil)
+}
+
+func (c *vaultRunClient) Broker(ctx context.Context, sessionID, path string, body map[string]any) (string, error) {
+	var out struct {
+		Body string `json:"body"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(sessionID)+path, body, &out); err != nil {
+		return "", err
+	}
+	return out.Body, nil
 }
 
 func (c *vaultRunClient) Fetch(ctx context.Context, sessionID string, body map[string]any) (map[string]any, error) {

@@ -92,6 +92,7 @@ profile() {
 profile VAULTRUN_INSECURE_DEV false
 profile OPA_POLICY_FILE /etc/vaultrun/policy.rego
 profile OPA_ALLOW_ALL false
+profile STEP_ENFORCE true
 profile TLS_DISABLED false
 profile TLS_CERT_FILE /etc/vaultrun/tls/api.crt
 profile TLS_KEY_FILE /etc/vaultrun/tls/api.key

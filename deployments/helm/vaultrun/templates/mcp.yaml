@@ -1,0 +1,63 @@
+{{- if .Values.mcp.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-mcp
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-mcp
+    spec:
+      containers:
+        - name: mcp
+          image: {{ .Values.image.mcp | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: 8090
+          env:
+            - name: MCP_TRANSPORT
+              value: http
+            - name: MCP_PORT
+              value: "8090"
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-vaultrun
+                  key: mcp-auth-token
+            - name: MCP_PUBLIC_BASE_URL
+              value: {{ .Values.mcp.publicBaseURL | quote }}
+            - name: MCP_OAUTH_CLIENT_ID
+              value: {{ .Values.mcp.oauthClientID | quote }}
+            - name: MCP_OAUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-vaultrun
+                  key: mcp-oauth-client-secret
+            - name: MCP_BROKER
+              value: {{ .Values.mcp.broker | quote }}
+            - name: MCP_REQUIRE_STEP
+              value: {{ .Values.mcp.requireStep | quote }}
+            - name: VAULTRUN_BASE_URL
+              value: {{ printf "http://%s-api:8080" .Release.Name | quote }}
+            - name: VAULTRUN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-vaultrun
+                  key: mcp-api-key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-mcp
+spec:
+  selector:
+    app: {{ .Release.Name }}-mcp
+  ports:
+    - port: 8090
+      targetPort: 8090
+{{- end }}

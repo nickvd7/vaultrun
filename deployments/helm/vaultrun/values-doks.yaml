@@ -1,0 +1,11 @@
+# Stock DOKS nodes run containerd, not Docker. Point docker.host at a Docker
+# daemon the cluster can reach, for example a Droplet in the same VPC.
+# See docs/doks.md.
+docker:
+  host: ""
+api:
+  stepEnforce: true
+mcp:
+  enabled: true
+  broker: true
+  requireStep: true

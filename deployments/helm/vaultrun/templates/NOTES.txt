@@ -1,0 +1,10 @@
+VaultRun is installed.
+
+Sandboxes need a Docker daemon. Stock DOKS nodes run containerd, so set
+docker.host to a Docker daemon the pods can reach. See docs/doks.md.
+
+The API Service is {{ .Release.Name }}-api:8080.
+{{- if .Values.mcp.enabled }}
+The MCP Service is {{ .Release.Name }}-mcp:8090. Put TLS in front before
+registering it with Action Gateway.
+{{- end }}

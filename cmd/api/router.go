@@ -323,6 +323,11 @@ func newRouter(
 
 	fetchH := handlers.NewFetchHandler(hub)
 	authGroup.POST("/sessions/:id/fetch", fetchH.Fetch)
+	brokerH := handlers.NewBrokerHandler(hub)
+	authGroup.POST("/sessions/:id/s3", brokerH.S3)
+	authGroup.POST("/sessions/:id/query", brokerH.Query)
+	authGroup.POST("/sessions/:id/mongo", brokerH.Mongo)
+	authGroup.POST("/sessions/:id/github", brokerH.GitHub)
 
 	// Natural Language Policy endpoints — LLM-powered policy generation
 	nlPolicyH := handlers.NewNLPolicyHandler(hub)

@@ -96,6 +96,10 @@ func main() {
 	apiKey := os.Getenv("VAULTRUN_API_KEY")
 	defaultImage := getEnvOrDefault("VAULTRUN_DEFAULT_IMAGE", "python:3.12-slim")
 	githubToken := os.Getenv("GITHUB_TOKEN")
+	if brokerEnabled() {
+		// Credentials stay in the API. The MCP process must not load them.
+		githubToken = ""
+	}
 	fs := loadFSConfig()
 
 	if baseURL == "" || apiKey == "" {
@@ -112,7 +116,9 @@ func main() {
 	client := newVaultRunClient(baseURL, apiKey)
 	srv := newServer(client, defaultImage, githubToken, fs)
 
-	if err := initAWSClients(ctx, srv); err != nil {
+	if brokerEnabled() {
+		slog.Info("vaultrun-mcp: credential broker on; S3, Postgres, MongoDB and GitHub calls go through the API")
+	} else if err := initAWSClients(ctx, srv); err != nil {
 		slog.Error("vaultrun-mcp: AWS client init failed", "err", err)
 		os.Exit(1)
 	}
@@ -120,9 +126,11 @@ func main() {
 		slog.Info("vaultrun-mcp: AWS tools enabled", "region", getEnvOrDefault("AWS_REGION", "us-east-1"))
 	}
 
-	if err := initDBClients(ctx, srv); err != nil {
-		slog.Error("vaultrun-mcp: DB client init failed", "err", err)
-		os.Exit(1)
+	if !brokerEnabled() {
+		if err := initDBClients(ctx, srv); err != nil {
+			slog.Error("vaultrun-mcp: DB client init failed", "err", err)
+			os.Exit(1)
+		}
 	}
 	if srv.db != nil {
 		slog.Info("vaultrun-mcp: database tools enabled")

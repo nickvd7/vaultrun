@@ -5,3 +5,4 @@ services:
   api:
     environment:
       - SECRETS_PROVIDER=digitalocean
+      - STEP_ENFORCE=true

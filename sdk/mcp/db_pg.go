@@ -15,6 +15,12 @@ func (s *server) pgOrErr() error {
 }
 
 func (s *server) toolPGQuery(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		if strings.TrimSpace(args["query"]) == "" {
+			return mcpToolResult{}, fmt.Errorf("query is required")
+		}
+		return s.brokerPG(ctx, args, "query", args["query"])
+	}
 	if err := s.pgOrErr(); err != nil {
 		return mcpToolResult{}, err
 	}
@@ -35,6 +41,12 @@ func (s *server) toolPGQuery(ctx context.Context, args map[string]string) (mcpTo
 }
 
 func (s *server) toolPGExecute(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		if strings.TrimSpace(args["statement"]) == "" {
+			return mcpToolResult{}, fmt.Errorf("statement is required")
+		}
+		return s.brokerPG(ctx, args, "execute", args["statement"])
+	}
 	if err := s.consumeMCPStep(ctx, args, "pg_execute"); err != nil {
 		return mcpToolResult{}, err
 	}
@@ -54,6 +66,13 @@ func (s *server) toolPGExecute(ctx context.Context, args map[string]string) (mcp
 }
 
 func (s *server) toolPGSchema(ctx context.Context, args map[string]string) (mcpToolResult, error) {
+	if brokerEnabled() {
+		sqlText, err := brokerPGSchemaSQL(coalesce(args["schema"], "public"), args["table"])
+		if err != nil {
+			return mcpToolResult{}, err
+		}
+		return s.brokerPG(ctx, args, "query", sqlText)
+	}
 	if err := s.pgOrErr(); err != nil {
 		return mcpToolResult{}, err
 	}

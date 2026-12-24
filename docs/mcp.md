@@ -355,6 +355,8 @@ With `STEP_ENFORCE=true` on the API, `run_command`, `upload_file`, `delete_file`
 
 `http_fetch` calls the URL from the API. The host must be in the session `allowed_hosts`. A named `secret` is attached by the API and never returned.
 
+With `MCP_BROKER=true`, S3, Postgres, MongoDB and GitHub tools call the API broker instead of using credentials on the MCP host. Those calls need `session_id`. SQLite stays a local file on the MCP host. See [digitalocean.md](digitalocean.md).
+
 DigitalOcean Action Gateway can use this server as a custom MCP provider over HTTPS with `Authorization: Bearer` (`MCP_AUTH_TOKEN`). See [digitalocean.md](digitalocean.md).
 
 ---

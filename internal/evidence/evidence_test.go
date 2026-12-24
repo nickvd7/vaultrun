@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -334,6 +335,66 @@ func TestHybridSignatureAndStrippedSecondSignature(t *testing.T) {
 	changed, _ := json.Marshal(env)
 	if _, err := VerifyHybrid(changed, s.PublicKey(), s.PQPublicKey()); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("changed ml-dsa signature: %v", err)
+	}
+}
+
+// Whoever can forge Ed25519 also writes a pack that says Ed25519 is enough.
+func TestVerifierWithBothKeysRefusesAnEd25519OnlyPack(t *testing.T) {
+	s := testSigner(t)
+	raw := export(t, s, testPack())
+	if _, err := Verify(raw, s.PublicKey()); err != nil {
+		t.Fatalf("an older pack with the Ed25519 key only: %v", err)
+	}
+	seed, _, err := GenerateMLDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk, err := ParseMLDSAKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyHybrid(raw, s.PublicKey(), sk.PublicKey()); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("Ed25519-only pack accepted by a verifier with both keys: %v", err)
+	}
+}
+
+func TestDigestOfTooManyFilesIsNotRecorded(t *testing.T) {
+	root := t.TempDir()
+	for i := range MaxFiles + 1 {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprint(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sum, err := HashWorkspaceDigest(root); err == nil {
+		t.Fatalf("digest %s leaves out a file", sum)
+	}
+	if err := os.Remove(filepath.Join(root, "0")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := HashWorkspaceDigest(root); err != nil {
+		t.Fatalf("exactly at the limit: %v", err)
+	}
+}
+
+func TestCheckComparesWorkspaceHashesWithTheAuditEntry(t *testing.T) {
+	p := testPack()
+	p.Runs[0].FilesSHA256Start, p.Runs[0].FilesSHA256End = "before", "after"
+	p.Audit.Entries = append(p.Audit.Entries, AuditEntry{ID: "a2", Action: "command.finished", RunID: "r1", SigStatus: "valid",
+		Metadata: map[string]any{"files_sha256_start": "before", "files_sha256_end": "after"}})
+	differs := func() bool {
+		for _, f := range Check(p) {
+			if f.Severity == "warning" && strings.Contains(f.Message, "differ from its audit entry") {
+				return true
+			}
+		}
+		return false
+	}
+	if differs() {
+		t.Error("warned about equal hashes")
+	}
+	p.Runs[0].FilesSHA256Start = "edited in the database"
+	if !differs() {
+		t.Error("an edited run row does not show")
 	}
 }
 

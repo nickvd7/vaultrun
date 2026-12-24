@@ -53,6 +53,9 @@ type createSessionRequest struct {
 	// StepsOnly creates a session without a container, for declaring business
 	// steps outside a sandbox. It stays open until it is deleted.
 	StepsOnly bool `json:"steps_only"`
+	// StepEnforce asks that effects in this session need a step, also when the
+	// server does not require it. It cannot ask for less than the server does.
+	StepEnforce bool `json:"step_enforce"`
 }
 
 var sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
@@ -304,7 +307,7 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		Labels:         labels,
 		AllowedHosts:   allowedHosts,
 		CreatedBy:      actor,
-		StepEnforce:    sh.h.enforceNew(req.NetworkEnabled, false),
+		StepEnforce:    req.StepEnforce || sh.h.enforceNew(req.NetworkEnabled, false),
 		OrgID:          orgID,
 		ReplayEnabled:  req.ReplayEnabled,
 		CreatedAt:      now,
@@ -515,7 +518,7 @@ func (sh *SessionHandler) createStepsOnly(c *gin.Context, req createSessionReque
 		CreatedBy:     actor,
 		OrgID:         orgID,
 		StepsOnly:     true,
-		StepEnforce:   sh.h.enforceNew(false, true),
+		StepEnforce:   req.StepEnforce || sh.h.enforceNew(false, true),
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}

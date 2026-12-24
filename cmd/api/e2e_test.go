@@ -443,6 +443,18 @@ sys.exit(0)
 			!strings.Contains(helloRun.Stdout, "hello from vaultrun e2e") || helloRun.StdoutSHA256 != evidence.SHA256Hex(helloRun.Stdout) {
 			t.Errorf("hello.py run missing or wrong: %+v", helloRun)
 		}
+		for _, f := range evidence.Check(pack) {
+			if strings.Contains(f.Message, "workspace hashes") {
+				t.Errorf("finding: %s", f.Message)
+			}
+		}
+		recorded := false
+		for _, e := range pack.Audit.Entries {
+			recorded = recorded || (helloRun != nil && e.RunID == helloRun.ID && e.Metadata["files_sha256_start"] == helloRun.FilesSHA256Start && helloRun.FilesSHA256Start != "")
+		}
+		if !recorded {
+			t.Error("the audit entry of hello.py lacks its workspace hashes")
+		}
 		for i := 1; i < len(pack.Runs); i++ {
 			if pack.Runs[i].CreatedAt.Before(pack.Runs[i-1].CreatedAt) {
 				t.Errorf("runs not oldest first")

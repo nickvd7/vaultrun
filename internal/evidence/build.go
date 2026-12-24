@@ -145,6 +145,19 @@ func Check(p *Pack) []Finding {
 		}
 	}
 
+	// The audit entry of a run holds the same workspace hashes, in the chain.
+	hashes := make(map[string]Run, len(p.Runs))
+	for _, r := range p.Runs {
+		hashes[r.ID] = r
+	}
+	for _, e := range p.Audit.Entries {
+		start, _ := e.Metadata["files_sha256_start"].(string)
+		end, _ := e.Metadata["files_sha256_end"].(string)
+		if r, ok := hashes[e.RunID]; ok && start != "" && (start != r.FilesSHA256Start || end != r.FilesSHA256End) {
+			warn("run %s: workspace hashes differ from its audit entry", r.ID)
+		}
+	}
+
 	if !p.Audit.Signed {
 		warn("audit entries were not signed by the server (AUDIT_HMAC_KEY unset); only this pack's signature protects them")
 	} else {

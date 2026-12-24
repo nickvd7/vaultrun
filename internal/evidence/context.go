@@ -46,11 +46,15 @@ func FilesSHA256(files []File) string {
 
 // HashWorkspaceDigest hashes the workspace at root the same way a pack lists it.
 // A missing directory returns an error so the caller can leave the hash empty
-// rather than record the digest of an empty listing.
+// rather than record the digest of an empty listing. So does a workspace with
+// more files than a pack lists: its digest would leave files out unnoticed.
 func HashWorkspaceDigest(root string) (string, error) {
-	files, _, err := HashWorkspace(root)
+	files, truncated, err := HashWorkspace(root)
 	if err != nil {
 		return "", err
+	}
+	if truncated {
+		return "", fmt.Errorf("workspace has more than %d files", MaxFiles)
 	}
 	return FilesSHA256(files), nil
 }

@@ -172,6 +172,10 @@ their own credentials (`s3_put_object`, database writes, and similar) call
 `MCP_REQUIRE_STEP=true`. Those tools need a `session_id` argument or
 `MCP_STEP_SESSION_ID`.
 
+A session can ask for enforcement itself: create it with `step_enforce: true`,
+also on a server where it is off or exempts sandboxes without a network. It
+cannot ask for less than the server requires.
+
 A session created while enforcement is on stays enforced when `STEP_ENFORCE`
 is turned off later, because its evidence says so. In a steps-only session a
 file upload needs no step: there is no container, the file is a record.

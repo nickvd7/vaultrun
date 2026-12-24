@@ -37,8 +37,12 @@ func testPack() *Pack {
 		Issuer:     Issuer{Product: "vaultrun", Version: "test"},
 		ExportedBy: "master",
 		Session:    Session{ID: "s1", Image: "python:3.12-slim", Runtime: "runsc", Status: "running"},
-		Runs:       []Run{NewRun(Run{ID: "r1", Command: "python", Args: []string{"x.py"}, ExitCode: &exit}, "hello <world> & é\n", "")},
-		Files:      []File{{Path: "/x.py", Size: 3, SHA256: SHA256Hex("abc")}},
+		Runs: []Run{NewRun(Run{
+			ID: "r1", Command: "python", Args: []string{"x.py"}, ExitCode: &exit,
+			InputSHA256:      InputSHA256("python", []string{"x.py"}, ""),
+			FilesSHA256Start: FilesSHA256(nil), FilesSHA256End: FilesSHA256(nil),
+		}, "hello <world> & é\n", "")},
+		Files: []File{{Path: "/x.py", Size: 3, SHA256: SHA256Hex("abc")}},
 		Steps: []Step{{
 			ID: "st1", CaseID: "CLM-1002", Seq: 1, Activity: "fetch invoice",
 			Args: json.RawMessage(`{"host":"api.example.com"}`), Allowed: true,
@@ -285,5 +289,63 @@ func TestCheckFindings(t *testing.T) {
 	p.Audit.Signed = false
 	if f := Check(p); len(f) != 1 || !strings.Contains(f[0].Message, "not signed by the server") {
 		t.Errorf("unsigned audit: %+v", f)
+	}
+}
+
+func TestHybridSignatureAndStrippedSecondSignature(t *testing.T) {
+	s := testSigner(t)
+	seed, _, err := GenerateMLDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk, err := ParseMLDSAKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetMLDSA(sk)
+
+	env, err := s.Sign(testPack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.PQSignature == nil || env.PQSignature.Alg != PQSignatureAlg {
+		t.Fatalf("missing ml-dsa signature: %+v", env.PQSignature)
+	}
+	raw, _ := json.Marshal(env)
+	pack, err := VerifyHybrid(raw, s.PublicKey(), s.PQPublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pack.SignatureAlgorithm != HybridSignatureAlg {
+		t.Fatalf("algorithm %q", pack.SignatureAlgorithm)
+	}
+	if _, err := Verify(raw, s.PublicKey()); err == nil {
+		t.Fatal("hybrid pack verified without the ML-DSA key")
+	}
+
+	stripped := *env
+	stripped.PQSignature = nil
+	bad, _ := json.Marshal(stripped)
+	if _, err := VerifyHybrid(bad, s.PublicKey(), s.PQPublicKey()); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("stripped signature: %v", err)
+	}
+
+	env.PQSignature.Value[0] ^= 0x01
+	changed, _ := json.Marshal(env)
+	if _, err := VerifyHybrid(changed, s.PublicKey(), s.PQPublicKey()); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("changed ml-dsa signature: %v", err)
+	}
+}
+
+func TestContextHashesChangeWithInputAndFiles(t *testing.T) {
+	a := InputSHA256("python", []string{"a.py"}, "/workspace")
+	b := InputSHA256("python", []string{"b.py"}, "/workspace")
+	if a == b || len(a) != 64 {
+		t.Fatalf("input hashes %s %s", a, b)
+	}
+	one := FilesSHA256([]File{{Path: "/memory.txt", Size: 3, SHA256: "abc"}})
+	two := FilesSHA256([]File{{Path: "/memory.txt", Size: 4, SHA256: "abcd"}})
+	if one == two {
+		t.Fatal("file hash ignored the file digest")
 	}
 }

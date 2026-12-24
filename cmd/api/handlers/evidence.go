@@ -40,11 +40,18 @@ func (eh *EvidenceHandler) PublicKey(c *gin.Context) {
 		c.JSON(http.StatusNotImplemented, gin.H{"error": evidenceNotConfigured})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	body := gin.H{
 		"algorithm":      evidence.SignatureAlg,
 		"key_id":         s.KeyID(),
 		"public_key_pem": string(s.PublicKeyPEM()),
-	})
+	}
+	if pem := s.PQPublicKeyPEM(); len(pem) > 0 {
+		body["signature_algorithm"] = evidence.HybridSignatureAlg
+		body["pq_algorithm"] = evidence.PQSignatureAlg
+		body["pq_key_id"] = s.PQKeyID()
+		body["pq_public_key_pem"] = string(pem)
+	}
+	c.JSON(http.StatusOK, body)
 }
 
 // GET /api/v1/sessions/:id/evidence
@@ -223,16 +230,19 @@ func (eh *EvidenceHandler) runs(c *gin.Context, id uuid.UUID, pack *evidence.Pac
 				return out, nil
 			}
 			out = append(out, evidence.NewRun(evidence.Run{
-				ID:         r.ID.String(),
-				Command:    r.Command,
-				Args:       []string(r.Args),
-				WorkingDir: r.WorkingDir,
-				Status:     r.Status,
-				ExitCode:   r.ExitCode,
-				CreatedAt:  r.CreatedAt.UTC(),
-				StartedAt:  r.StartedAt,
-				FinishedAt: r.FinishedAt,
-				DurationMS: r.DurationMS,
+				ID:               r.ID.String(),
+				Command:          r.Command,
+				Args:             []string(r.Args),
+				WorkingDir:       r.WorkingDir,
+				Status:           r.Status,
+				ExitCode:         r.ExitCode,
+				CreatedAt:        r.CreatedAt.UTC(),
+				StartedAt:        r.StartedAt,
+				FinishedAt:       r.FinishedAt,
+				DurationMS:       r.DurationMS,
+				InputSHA256:      deref(r.InputSHA256),
+				FilesSHA256Start: deref(r.FilesSHA256Start),
+				FilesSHA256End:   deref(r.FilesSHA256End),
 			}, deref(r.Stdout), deref(r.Stderr)))
 		}
 		if len(rows) < page {

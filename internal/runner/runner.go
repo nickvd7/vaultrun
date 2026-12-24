@@ -19,6 +19,7 @@ import (
 	"github.com/nickvd7/vaultrun/internal/audit"
 	dbpkg "github.com/nickvd7/vaultrun/internal/db"
 	dockerpkg "github.com/nickvd7/vaultrun/internal/docker"
+	"github.com/nickvd7/vaultrun/internal/evidence"
 	"github.com/nickvd7/vaultrun/internal/metrics"
 	"github.com/nickvd7/vaultrun/internal/models"
 	"github.com/nickvd7/vaultrun/internal/policy"
@@ -144,6 +145,7 @@ func (r *Runner) executeImpl(ctx context.Context, req RunRequest, run *models.Ru
 	defer done()
 	// Snapshot workspace before execution so we can detect new/modified files afterwards.
 	preSnap := snapshotDir(req.WorkspacePath)
+	inputHash, filesStart := contextHashes(req, run)
 
 	// Merge non-secret env and secret env for Docker exec only.
 	// SecretEnv values are never stored in the DB — only passed to the container at runtime.
@@ -192,11 +194,14 @@ func (r *Runner) executeImpl(ctx context.Context, req RunRequest, run *models.Ru
 	}
 
 	params := dbpkg.UpdateRunParams{
-		ID:         run.ID,
-		Status:     status,
-		StartedAt:  &startedAt,
-		FinishedAt: &finishedAt,
-		DurationMS: &durationMS,
+		ID:               run.ID,
+		Status:           status,
+		StartedAt:        &startedAt,
+		FinishedAt:       &finishedAt,
+		DurationMS:       &durationMS,
+		InputSHA256:      inputHash,
+		FilesSHA256Start: filesStart,
+		FilesSHA256End:   filesDigest(req.WorkspacePath),
 	}
 	if execErr == nil && result != nil {
 		params.ExitCode = &result.ExitCode
@@ -265,6 +270,7 @@ func (r *Runner) streamImpl(ctx context.Context, req RunRequest, run *models.Run
 	defer done()
 	// Snapshot workspace before execution so we can detect new/modified files afterwards.
 	preSnap := snapshotDir(req.WorkspacePath)
+	inputHash, filesStart := contextHashes(req, run)
 
 	// Merge non-secret env and secret env for Docker exec only (same logic as executeImpl).
 	execEnv := req.Env
@@ -308,11 +314,14 @@ func (r *Runner) streamImpl(ctx context.Context, req RunRequest, run *models.Run
 	}
 
 	params := dbpkg.UpdateRunParams{
-		ID:         run.ID,
-		Status:     status,
-		StartedAt:  &startedAt,
-		FinishedAt: &finishedAt,
-		DurationMS: &durationMS,
+		ID:               run.ID,
+		Status:           status,
+		StartedAt:        &startedAt,
+		FinishedAt:       &finishedAt,
+		DurationMS:       &durationMS,
+		InputSHA256:      inputHash,
+		FilesSHA256Start: filesStart,
+		FilesSHA256End:   filesDigest(req.WorkspacePath),
 	}
 	if execErr == nil && result != nil {
 		params.ExitCode = &result.ExitCode
@@ -467,6 +476,26 @@ func resolveStatus(execErr error, result *dockerpkg.ExecResult) string {
 // ---------------------------------------------------------------------------
 // Artifact detection helpers
 // ---------------------------------------------------------------------------
+
+// contextHashes records the run input and the workspace listing before the command.
+func contextHashes(req RunRequest, run *models.Run) (input, filesStart *string) {
+	in := evidence.InputSHA256(req.Command, req.Args, run.WorkingDir)
+	input = &in
+	filesStart = filesDigest(req.WorkspacePath)
+	return input, filesStart
+}
+
+// filesDigest hashes the workspace listing. A missing workspace leaves the hash empty.
+func filesDigest(dir string) *string {
+	if dir == "" {
+		return nil
+	}
+	sum, err := evidence.HashWorkspaceDigest(dir)
+	if err != nil {
+		return nil
+	}
+	return &sum
+}
 
 // snapshotDir returns a map of absolute file path → mtime for every regular
 // file currently in dir. Returns an empty map if dir is empty or doesn't exist.

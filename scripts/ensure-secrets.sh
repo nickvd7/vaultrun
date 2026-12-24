@@ -96,3 +96,10 @@ if [ -z "$(env_value EVIDENCE_SIGNING_KEY)" ]; then
   set_var EVIDENCE_SIGNING_KEY "$(gen)"
   echo "Generated EVIDENCE_SIGNING_KEY in $ENV_FILE (signs session evidence packs; get the public key with: vaultrun evidence public-key)."
 fi
+
+# EVIDENCE_MLDSA_KEY: the ML-DSA-44 seed that signs packs beside Ed25519.
+# A pack without this second signature is refused once it claims the hybrid algorithm.
+if [ -z "$(env_value EVIDENCE_MLDSA_KEY)" ]; then
+  set_var EVIDENCE_MLDSA_KEY "$(gen)"
+  echo "Generated EVIDENCE_MLDSA_KEY in $ENV_FILE (ML-DSA-44 half of the evidence signature)."
+fi

@@ -8,16 +8,17 @@ for someone who does not run your VaultRun server and should not have to trust
 it: an auditor, a regulator, a customer's security team.
 
 The audit log's HMAC signatures prove integrity only to whoever holds
-`AUDIT_HMAC_KEY`, which is you. An evidence pack is signed with an **Ed25519**
-key: the verifier needs only the public key and the file, works offline, and
-detects a change to any byte.
+`AUDIT_HMAC_KEY`, which is you. An evidence pack is signed with **Ed25519 and
+ML-DSA-44**: the verifier needs both public keys and the file, works offline,
+and detects a change to any byte. Packs signed before this change stay
+verifiable with the Ed25519 key alone.
 
 ## What a pack contains
 
 | Section | Content |
 |---|---|
 | `session` | Image, sandbox runtime (e.g. `runsc` for gVisor, from the signed `session.created` entry), network (off, allowlist, unrestricted), CPU/memory/timeout limits, creator, timestamps |
-| `runs` | Every command, oldest first: command, arguments, working directory, status, exit code, timing, stdout/stderr (up to 64 KiB each, marked when cut) and the SHA-256 of the **full** output |
+| `runs` | Every command, oldest first: command, arguments, working directory, status, exit code, timing, stdout/stderr (up to 64 KiB each, marked when cut) and the SHA-256 of the **full** output. Also `input_sha256` (command, arguments, working directory) and `files_sha256_start` / `files_sha256_end` (the workspace listing before and after the command) |
 | `files` | Every workspace file at export time with size and SHA-256. Symlinks are listed, never followed |
 | `steps` | Declared business steps: case, activity, args, decision, and when the effect ran `used_at`, `used_effect`, `used_by`. A fetch step also records the host. Credentials are not in the pack |
 | `audit` | The session's audit entries with the server's verification result for each (`valid`, `invalid` with the reason, ...) at export time |
@@ -32,17 +33,17 @@ Limits per pack: 10,000 runs, 10,000 files, 1,000 steps, 50,000 audit entries
 
 ## Setup
 
-`make up` generates `EVIDENCE_SIGNING_KEY` in `.env` when it is empty. Otherwise
-set it yourself, either form:
+`make up` generates `EVIDENCE_SIGNING_KEY` and `EVIDENCE_MLDSA_KEY` in `.env`
+when they are empty. Otherwise set both yourself:
 
 ```bash
-vaultrun evidence keygen            # prints EVIDENCE_SIGNING_KEY=<64 hex>, writes vaultrun-evidence.pub
+vaultrun evidence keygen            # prints both private keys, writes both public keys
 EVIDENCE_SIGNING_KEY=/etc/vaultrun/evidence.pem   # or a PKCS#8 PEM file:
                                                   # openssl genpkey -algorithm ed25519 -out evidence.pem
 ```
 
-The API refuses to start with an unusable key. Without one, evidence export
-answers `501`.
+The API refuses to start when signing is on and either key is unusable. Without
+`EVIDENCE_SIGNING_KEY`, evidence export answers `501`.
 
 Hand the **public** key to whoever verifies packs:
 
@@ -75,7 +76,8 @@ are kept; deleted workspaces have no files). Every export is itself audited as
 ## Verify (offline)
 
 ```bash
-vaultrun evidence verify evidence.json --key vaultrun-evidence.pub
+vaultrun evidence public-key --pq > vaultrun-evidence-mldsa.pub
+vaultrun evidence verify evidence.json --key vaultrun-evidence.pub --pq-key vaultrun-evidence-mldsa.pub
 ```
 
 ```
@@ -132,7 +134,7 @@ electronic time stamps; use one when that matters to your auditor.
 ## Compliance report (Enterprise)
 
 VaultRun Enterprise turns a directory of packs into a report for auditors:
-`vaultrun-report --key vaultrun-evidence.pub packs/ -o report.html`. It verifies
+`vaultrun-report --key vaultrun-evidence.pub --pq-key vaultrun-evidence-mldsa.pub packs/ -o report.html`. It verifies
 every pack and its timestamp, and organises the evidence by control (integrity,
 independent time, audit log, traceability, kernel isolation, network egress,
 accountability) with exceptions, findings, sessions, commands and the SHA-256
@@ -144,6 +146,7 @@ of every input file, as HTML (prints to PDF) and JSON. Contact mail@030.dev.
 {
   "pack": "<base64 of the pack JSON>",
   "signature": { "alg": "ed25519", "key_id": "<16 hex>", "value": "<base64>" },
+  "pq_signature": { "alg": "ml-dsa-44", "key_id": "<16 hex>", "value": "<base64>" },
   "timestamp": "<base64 DER RFC 3161 TimeStampToken over signature.value, optional>"
 }
 ```
@@ -152,7 +155,9 @@ The signature covers the exact pack bytes, so reformatting the file (`jq .`)
 does not break it and verifiers need no JSON canonicalisation. `key_id` is the
 first 8 bytes of the SHA-256 of the public key, in hex. Schema:
 `vaultrun.evidence.pack.v1`. To verify without the CLI: base64-decode `pack`,
-check the Ed25519 signature over those bytes, then parse them as JSON.
+check the Ed25519 signature over those bytes, then parse them as JSON. When
+the signed `signature_algorithm` is `ed25519+ml-dsa-44`, also check
+`pq_signature` over the same bytes. Removing that second signature fails.
 
 ## What a pack proves, and what not
 

@@ -111,6 +111,10 @@ func TestE2ESmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evidenceMLDSAKey, _, err := evidence.GenerateMLDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	tsa := evidencetest.NewTSA(t, evidencetest.Options{})
 	cfg := &config.Config{
 		Auth: config.AuthConfig{MasterKey: e2eMasterKey},
@@ -127,6 +131,7 @@ func TestE2ESmoke(t *testing.T) {
 		Workspace: config.WorkspaceConfig{BaseDir: wsDir, MaxFileMB: 100},
 		Observability: config.ObservabilityConfig{
 			EvidenceSigningKey: evidenceKey,
+			EvidenceMLDSAKey:   evidenceMLDSAKey,
 			EvidenceTSAURL:     tsa.URL,
 			EvidenceTSACAFile:  tsa.RootFile,
 		},
@@ -407,8 +412,13 @@ sys.exit(0)
 		if err != nil {
 			t.Fatalf("public key: %v", err)
 		}
+		pqPEM, _ := keyResp["pq_public_key_pem"].(string)
+		pq, err := evidence.ParsePQPublicKeyPEM([]byte(pqPEM))
+		if err != nil {
+			t.Fatalf("ml-dsa public key: %v", err)
+		}
 		raw := c.getRaw("/api/v1/sessions/" + sessionID + "/evidence")
-		pack, err := evidence.Verify(raw, pub)
+		pack, err := evidence.VerifyHybrid(raw, pub, pq)
 		if err != nil {
 			t.Fatalf("verify exported pack: %v", err)
 		}
@@ -462,7 +472,7 @@ sys.exit(0)
 		}
 		env.Pack = bytes.Replace(env.Pack, []byte("hello from vaultrun e2e"), []byte("hello from vaultrun E2E"), 1)
 		tampered, _ := json.Marshal(env)
-		if _, err := evidence.Verify(tampered, pub); !errors.Is(err, evidence.ErrBadSignature) {
+		if _, err := evidence.VerifyHybrid(tampered, pub, pq); !errors.Is(err, evidence.ErrBadSignature) {
 			t.Errorf("tampered pack: want ErrBadSignature, got %v", err)
 		}
 

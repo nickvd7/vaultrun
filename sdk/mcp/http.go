@@ -49,6 +49,8 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/crypto/acme/autocert"
+
+	"github.com/nickvd7/vaultrun/internal/tlsconfig"
 )
 
 // httpConfig holds runtime configuration for the HTTP transport.
@@ -634,10 +636,9 @@ func startHTTPServer(ctx context.Context, srv *server, cfg httpConfig) error {
 		if httpsAddr == defaultHTTPPort {
 			httpsAddr = ":443"
 		}
-		httpsSrv := newHTTPServer(httpsAddr, &tls.Config{
-			GetCertificate: m.GetCertificate,
-			MinVersion:     tls.VersionTLS12,
-		})
+		tc := tlsconfig.Server()
+		tc.GetCertificate = m.GetCertificate
+		httpsSrv := newHTTPServer(httpsAddr, tc)
 		go gracefulStop(httpsSrv)
 		slog.Info("vaultrun-mcp: ACME/Let's Encrypt listening",
 			"addr", httpsAddr, "domain", cfg.acmeDomain, "cache", cfg.acmeCacheDir)
@@ -648,7 +649,7 @@ func startHTTPServer(ctx context.Context, srv *server, cfg httpConfig) error {
 	}
 
 	if cfg.tlsCert != "" {
-		httpsSrv := newHTTPServer(cfg.port, &tls.Config{MinVersion: tls.VersionTLS12})
+		httpsSrv := newHTTPServer(cfg.port, tlsconfig.Server())
 		go gracefulStop(httpsSrv)
 		slog.Info("vaultrun-mcp: TLS listening", "addr", cfg.port, "cert", cfg.tlsCert)
 		if err := httpsSrv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey); !errors.Is(err, http.ErrServerClosed) {

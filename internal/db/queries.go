@@ -163,14 +163,17 @@ func ListRuns(ctx context.Context, db *sqlx.DB, sessionID uuid.UUID, limit, offs
 }
 
 type UpdateRunParams struct {
-	ID         uuid.UUID
-	Status     string
-	ExitCode   *int
-	Stdout     *string
-	Stderr     *string
-	DurationMS *int64
-	StartedAt  *time.Time
-	FinishedAt *time.Time
+	ID               uuid.UUID
+	Status           string
+	ExitCode         *int
+	Stdout           *string
+	Stderr           *string
+	DurationMS       *int64
+	StartedAt        *time.Time
+	FinishedAt       *time.Time
+	InputSHA256      *string
+	FilesSHA256Start *string
+	FilesSHA256End   *string
 }
 
 func UpdateRun(ctx context.Context, db *sqlx.DB, p UpdateRunParams) error {
@@ -183,9 +186,13 @@ func UpdateRun(ctx context.Context, db *sqlx.DB, p UpdateRunParams) error {
 		    duration_ms = $5,
 		    started_at  = $6,
 		    finished_at = $7,
+		    input_sha256 = COALESCE($9, input_sha256),
+		    files_sha256_start = COALESCE($10, files_sha256_start),
+		    files_sha256_end = COALESCE($11, files_sha256_end),
 		    updated_at  = NOW()
 		WHERE id = $8
-	`, p.Status, p.ExitCode, p.Stdout, p.Stderr, p.DurationMS, p.StartedAt, p.FinishedAt, p.ID)
+	`, p.Status, p.ExitCode, p.Stdout, p.Stderr, p.DurationMS, p.StartedAt, p.FinishedAt, p.ID,
+		p.InputSHA256, p.FilesSHA256Start, p.FilesSHA256End)
 	return err
 }
 

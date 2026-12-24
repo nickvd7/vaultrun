@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { useApiKey } from "@/components/ApiKeyGate";
 import { MasterKeyNotice, Notice } from "@/components/ui/Notice";
 import { splitCommandLine } from "@/lib/shellwords";
-import type { PolicyStatus, PolicyEvalResult } from "@/types";
+import type { PolicyStatus, PolicyEvalResult, PolicySimulateResult, RegressionCaseSummary } from "@/types";
 
 type EvalTab = "command" | "file";
 
@@ -25,6 +25,10 @@ export default function PolicyPage() {
   const [evaluating, setEvaluating] = useState(false);
   const [result, setResult] = useState<PolicyEvalResult | null>(null);
   const [evalError, setEvalError] = useState("");
+  const [cases, setCases] = useState<RegressionCaseSummary[]>([]);
+  const [simulating, setSimulating] = useState(false);
+  const [simulation, setSimulation] = useState<PolicySimulateResult | null>(null);
+  const [simulateError, setSimulateError] = useState("");
 
   const load = () => {
     if (!roleReady) return;
@@ -39,6 +43,7 @@ export default function PolicyPage() {
       .then(setStatus)
       .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : "Failed to load policy"))
       .finally(() => setLoading(false));
+    api.policy.cases().then(setCases).catch(() => setCases([]));
   };
 
   useEffect(load, [isMaster, roleReady]);
@@ -241,6 +246,56 @@ export default function PolicyPage() {
               <p className="text-sm text-red-400">{evalError}</p>
             )}
           </div>
+        </div>
+      )}
+
+      {isMaster !== false && (
+        <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-medium text-slate-100">Regression cases</h2>
+              <p className="text-xs text-slate-300 mt-1">
+                {cases.length} saved. Simulate replays the current command policy over them and lists what would change.
+              </p>
+            </div>
+            <button
+              onClick={async () => {
+                setSimulating(true);
+                setSimulateError("");
+                try {
+                  setSimulation(await api.policy.simulate());
+                  setCases(await api.policy.cases());
+                } catch (e: unknown) {
+                  setSimulateError(e instanceof Error ? e.message : "Simulation failed");
+                } finally {
+                  setSimulating(false);
+                }
+              }}
+              disabled={simulating || cases.length === 0}
+              className="px-3 py-2 text-sm text-white bg-indigo-600 rounded hover:bg-indigo-500 disabled:opacity-60"
+            >
+              {simulating ? "Simulating…" : "Simulate"}
+            </button>
+          </div>
+          {simulateError && <p className="text-sm text-red-400">{simulateError}</p>}
+          {simulation && (
+            <div className="text-sm text-slate-200 space-y-2">
+              <p>
+                Checked {simulation.checked} commands, {simulation.changed} would change.
+                {simulation.steps > 0 ? ` ${simulation.steps} recorded steps are listed in the cases; the step policy is not re-decided here.` : ""}
+              </p>
+              {simulation.diffs.length > 0 && (
+                <ul className="space-y-1 font-mono text-xs">
+                  {simulation.diffs.map((d, i) => (
+                    <li key={`${d.session_id}-${d.command}-${i}`}>
+                      {d.case_name || d.session_id.slice(0, 8)}: {d.command} {d.args.join(" ")} — {d.was} → {d.now}
+                      {d.reason ? ` (${d.reason})` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

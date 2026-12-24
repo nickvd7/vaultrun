@@ -1,4 +1,4 @@
-import type { Session, Run, File, AuditLog, AuditIntegrity, APIKey, CreatedKey, Pagination, PolicyStatus, PolicyEvalResult, Snapshot, SharedArtifact, Checkpoint, CostMetric, SessionCostSummary, CostBreakdown, CostAlert } from "@/types";
+import type { Session, Run, File, AuditLog, AuditIntegrity, APIKey, CreatedKey, Pagination, PolicyStatus, PolicyEvalResult, PolicySimulateResult, RegressionCaseSummary, Snapshot, SharedArtifact, Checkpoint, CostMetric, SessionCostSummary, CostBreakdown, CostAlert } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -346,6 +346,23 @@ export const api = {
       request<PolicyEvalResult>("/policy/eval", {
         method: "POST",
         body: JSON.stringify(body),
+      }),
+
+    cases: () =>
+      request<{ cases: RegressionCaseSummary[] }>("/regression-cases").then((r) => r.cases ?? []),
+
+    simulate: () =>
+      request<PolicySimulateResult>("/policies/simulate", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+  },
+
+  regression: {
+    save: (sessionId: string, name?: string) =>
+      request<{ id: string }>(`/sessions/${sessionId}/export-case`, {
+        method: "POST",
+        body: JSON.stringify({ save: true, name: name ?? "" }),
       }),
   },
 

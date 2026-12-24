@@ -263,6 +263,8 @@ func newRouter(
 
 	evH := handlers.NewEvidenceHandler(hub)
 	authGroup.GET("/sessions/:id/evidence", evH.Export)
+	regH := handlers.NewRegressionHandler(hub)
+	authGroup.POST("/sessions/:id/export-case", regH.ExportCase)
 	authGroup.GET("/evidence/public-key", evH.PublicKey)
 	authGroup.GET("/info", health.Info)
 
@@ -411,6 +413,8 @@ func newRouter(
 	polH := handlers.NewPolicyHandler(hub)
 	authGroup.GET("/policy", masterMW, polH.Get)
 	authGroup.POST("/policy/eval", masterMW, polH.Eval)
+	authGroup.GET("/regression-cases", masterMW, regH.ListCases)
+	authGroup.POST("/policies/simulate", masterMW, regH.Simulate)
 
 	// Docker management endpoints — image operations are master-key only;
 	// per-session stats/logs use the normal session-access check.

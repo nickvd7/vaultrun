@@ -164,6 +164,31 @@ export interface PolicyEvalResult {
   reason?: string;
 }
 
+export interface RegressionCaseSummary {
+  id: string;
+  session_id: string;
+  name: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface PolicyDiff {
+  session_id: string;
+  case_name?: string;
+  command: string;
+  args: string[];
+  was: string;
+  now: string;
+  reason?: string;
+}
+
+export interface PolicySimulateResult {
+  checked: number;
+  changed: number;
+  steps: number;
+  diffs: PolicyDiff[];
+}
+
 export interface Snapshot {
   id: string;
   session_id: string;

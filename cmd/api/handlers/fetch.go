@@ -55,8 +55,7 @@ func (fh *FetchHandler) Fetch(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if session.StoppedAt != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
+	if fh.h.refuseFrozen(c, session) {
 		return
 	}
 

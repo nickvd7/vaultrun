@@ -803,6 +803,48 @@ paths:
         "200": { description: OK }
         "401": { $ref: '#/components/responses/Unauthorized' }
 
+  /api/v1/approvals:
+    get:
+      tags: [sessions]
+      summary: List step approvals
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, example: pending_approval }
+      responses:
+        "200": { description: OK }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/approvals/{id}/approve:
+    post:
+      tags: [sessions]
+      summary: Approve a waiting step
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        "200": { description: Approved }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/approvals/{id}/deny:
+    post:
+      tags: [sessions]
+      summary: Deny a waiting step
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        "200": { description: Denied }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/sessions/{id}/abort:
+    post:
+      tags: [sessions]
+      summary: Abort a session and its running commands
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        "200": { description: Aborted }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
   /api/v1/sessions/{id}/steps/use:
     post:
       tags: [sessions]

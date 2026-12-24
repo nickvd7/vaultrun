@@ -304,6 +304,7 @@ func (sh *SessionHandler) Create(c *gin.Context) {
 		Labels:         labels,
 		AllowedHosts:   allowedHosts,
 		CreatedBy:      actor,
+		StepEnforce:    sh.h.stepEnforce(),
 		OrgID:          orgID,
 		ReplayEnabled:  req.ReplayEnabled,
 		CreatedAt:      now,
@@ -514,6 +515,7 @@ func (sh *SessionHandler) createStepsOnly(c *gin.Context, req createSessionReque
 		CreatedBy:     actor,
 		OrgID:         orgID,
 		StepsOnly:     true,
+		StepEnforce:   sh.h.stepEnforce(),
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}

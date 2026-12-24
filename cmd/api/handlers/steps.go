@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nickvd7/vaultrun/cmd/api/middleware"
+	"github.com/nickvd7/vaultrun/internal/approvals"
 	"github.com/nickvd7/vaultrun/internal/audit"
 	"github.com/nickvd7/vaultrun/internal/models"
 	"github.com/nickvd7/vaultrun/internal/policy"
@@ -81,6 +82,12 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 	}
 
 	rec := res.Record
+	var approvalID string
+	if rec.ApprovalRequired {
+		approvalID = sh.settleApproval(c, session, rec, actor)
+	} else if rec.Allowed {
+		sh.consumeMatchingApproval(c, session, rec)
+	}
 	action := models.ActionStepAllowed
 	switch {
 	case rec.ApprovalRequired:
@@ -114,16 +121,125 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 	if !rec.Allowed {
 		status = http.StatusForbidden
 	}
+	stepStatus := "denied"
+	switch {
+	case rec.Allowed:
+		stepStatus = "allowed"
+	case rec.ApprovalRequired:
+		stepStatus = approvals.StatusPending
+	}
 	body := gin.H{
 		"allowed":           rec.Allowed,
 		"approval_required": rec.ApprovalRequired,
+		"status":            stepStatus,
 		"step":              rec,
 		"case_id":           rec.CaseID,
 		"history":           res.History,
 		"reason":            rec.Reason,
 		"details":           rec.Details,
 	}
+	if approvalID != "" {
+		body["approval_id"] = approvalID
+	}
 	c.JSON(status, body)
+}
+
+// settleApproval applies a person's earlier decision, or opens the queue and
+// freezes the session. It returns the approval id when the step still waits.
+func (sh *StepsHandler) settleApproval(c *gin.Context, session *models.Session, rec *steps.Record, actor string) string {
+	ctx := c.Request.Context()
+	digest := approvals.Digest(session.ID, rec.CaseID, rec.Activity, rec.Args)
+	if denied, err := approvals.LatestDenied(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest); err != nil {
+		slog.Error("load denied approval", "err", err)
+	} else if denied != nil {
+		rec.ApprovalRequired = false
+		rec.Reason = "approval denied"
+		if denied.Reason != "" {
+			rec.Reason = denied.Reason
+		}
+		_, _ = sh.h.db.ExecContext(ctx, `UPDATE session_steps SET approval_required = false, reason = $1 WHERE id = $2`, rec.Reason, rec.ID)
+		return ""
+	}
+	if approved, err := approvals.UnusedApproved(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest); err != nil {
+		slog.Error("load approved approval", "err", err)
+	} else if approved != nil {
+		if err := approvals.Consume(ctx, sh.h.db, approved.ID); err == nil {
+			rec.Allowed = true
+			rec.ApprovalRequired = false
+			rec.Reason = "approved"
+			_, _ = sh.h.db.ExecContext(ctx, `
+				UPDATE session_steps SET allowed = true, approval_required = false, reason = $1 WHERE id = $2`,
+				rec.Reason, rec.ID)
+			sh.h.audit.Log(ctx, audit.Event{
+				Actor: approved.DecidedBy, SessionID: &session.ID, Action: models.ActionStepAllowed,
+				Metadata: models.JSONB{
+					"step_id": rec.ID.String(), "case_id": rec.CaseID, "activity": rec.Activity,
+					"approval_id": approved.ID.String(), "decided_by": approved.DecidedBy,
+					"reason": approved.Reason, "decided_at": approved.DecidedAt,
+				},
+			})
+			sh.h.resumeAfterApproval(ctx, session.ID, approved.DecidedBy)
+			return ""
+		}
+	}
+	a := &approvals.Approval{
+		SessionID: session.ID, StepID: rec.ID, CaseID: rec.CaseID, Activity: rec.Activity,
+		Args: rec.Args, ArgsDigest: digest, RequestedBy: actor,
+	}
+	token, created, err := approvals.Open(ctx, sh.h.db, a, sh.h.approvalTTL())
+	if err != nil {
+		slog.Error("open approval", "err", err)
+		return ""
+	}
+	if created {
+		if snap := sh.h.pauseForApproval(ctx, session, actor, a.ID); snap != nil {
+			_, _ = sh.h.db.ExecContext(ctx, `UPDATE step_approvals SET snapshot_id = $1 WHERE id = $2`, *snap, a.ID)
+		}
+		sh.h.notifyApproval(a, token)
+	}
+	return a.ID.String()
+}
+
+// consumeMatchingApproval spends a VaultRun approval when the policy itself
+// allowed the step after a person decided in the policy service.
+func (sh *StepsHandler) consumeMatchingApproval(c *gin.Context, session *models.Session, rec *steps.Record) {
+	ctx := c.Request.Context()
+	digest := approvals.Digest(session.ID, rec.CaseID, rec.Activity, rec.Args)
+	approved, err := approvals.UnusedApproved(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest)
+	if err != nil {
+		slog.Error("load approved approval", "err", err)
+		return
+	}
+	if approved == nil {
+		// The policy allowed the step after its own approval. Close the
+		// matching queue item, otherwise the session stays paused.
+		if pending, perr := approvals.Pending(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest); perr != nil {
+			slog.Error("load pending approval", "err", perr)
+			return
+		} else if pending != nil {
+			by, reason := rec.Actor, "policy allowed the step"
+			if a := policy.ApprovalFromDetails(rec.Details); a != nil {
+				if a.By != "" {
+					by = a.By
+				}
+				if a.Note != "" {
+					reason = a.Note
+				}
+			}
+			decided, derr := approvals.Decide(ctx, sh.h.db, pending.ID, true, by, reason, true)
+			if derr != nil {
+				slog.Error("close pending approval", "err", derr)
+				return
+			}
+			approved = decided
+		}
+	}
+	if approved == nil {
+		sh.h.resumeAfterApproval(ctx, session.ID, rec.Actor)
+		return
+	}
+	_ = approvals.Consume(ctx, sh.h.db, approved.ID)
+	sh.h.resumeAfterApproval(ctx, session.ID, approved.DecidedBy)
 }
 
 type useStepRequest struct {
@@ -143,8 +259,7 @@ func (sh *StepsHandler) Use(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if session.StoppedAt != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
+	if sh.h.refuseFrozen(c, session) {
 		return
 	}
 	var req useStepRequest

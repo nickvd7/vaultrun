@@ -70,6 +70,10 @@ prod-up: prod-env
 	    exit 1; \
 	  fi; \
 	fi
+	@enforce=$$(sed -n 's/^[[:space:]]*STEP_ENFORCE=//p' .env.production | tail -1); \
+	  if [ "$$enforce" != "true" ]; then \
+	    echo "WARNING: STEP_ENFORCE is off. Runs and file writes are not bound to an allowed step, and evidence from this stack is advisory." >&2; \
+	  fi
 	@$(MAKE) up ENV_FILE=.env.production COMPOSE_EXTRA=deployments/docker-compose.prod.yml
 
 prod-down:

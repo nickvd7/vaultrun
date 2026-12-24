@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nickvd7/vaultrun/cmd/api/middleware"
+	"github.com/nickvd7/vaultrun/internal/approvals"
 	"github.com/nickvd7/vaultrun/internal/audit"
 	dbpkg "github.com/nickvd7/vaultrun/internal/db"
 	"github.com/nickvd7/vaultrun/internal/evidence"
@@ -84,6 +85,7 @@ func (eh *EvidenceHandler) Export(c *gin.Context) {
 			MemoryLimitMB:  session.MemoryLimitMB,
 			TimeoutSeconds: session.TimeoutSeconds,
 			StepsOnly:      session.StepsOnly,
+			StepEnforce:    session.StepEnforce,
 			CreatedBy:      session.CreatedBy,
 			CreatedAt:      session.CreatedAt.UTC(),
 			StoppedAt:      session.StoppedAt,
@@ -115,6 +117,26 @@ func (eh *EvidenceHandler) Export(c *gin.Context) {
 	}
 	if session.Status != models.SessionStatusRunning && len(files) == 0 {
 		pack.Notes = append(pack.Notes, "the session's workspace was removed; files are not listed")
+	}
+
+	if rows, err := approvals.ListSession(c.Request.Context(), eh.h.db, id); err != nil {
+		slog.Error("evidence: list approvals", "session_id", id, "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list approvals"})
+		return
+	} else {
+		pack.Approvals = make([]evidence.Approval, 0, len(rows))
+		for _, a := range rows {
+			item := evidence.Approval{
+				ID: a.ID.String(), StepID: a.StepID.String(), CaseID: a.CaseID, Activity: a.Activity,
+				Status: a.Status, RequestedBy: a.RequestedBy, DecidedBy: a.DecidedBy, Reason: a.Reason,
+				CreatedAt: a.CreatedAt.UTC(),
+			}
+			if a.DecidedAt != nil {
+				t := a.DecidedAt.UTC()
+				item.DecidedAt = &t
+			}
+			pack.Approvals = append(pack.Approvals, item)
+		}
 	}
 
 	if err := eh.audit(c, id, actor, pack); err != nil {

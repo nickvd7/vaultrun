@@ -104,11 +104,25 @@ after a person approved it:
 
 VaultRun stores the declaration with `approval_required: true`, keeps it out of
 the case history, audits it as `step.approval_required` and answers the agent
-`403` with `"approval_required": true`. The status stays `403` on purpose: a
-client that does not know approvals still reads "not allowed" and does not
-act. Once the person approved (in the policy service, not in VaultRun), the
-agent declares the same step again and the policy answers `"allowed": true`.
-`approval_required` is ignored when `allowed` is `true`.
+`403` with `"approval_required": true` and `"status": "pending_approval"`. The
+status stays `403` on purpose: a client that does not know approvals still
+reads "not allowed" and does not act. `approval_required` is ignored when
+`allowed` is `true`.
+
+VaultRun then opens an approval in its own queue, snapshots the workspace and
+pauses the container, so a waiting sandbox does not keep using CPU. The agent
+declares the same step again after a person decides:
+
+- `POST /api/v1/approvals/:id/approve` or `/deny` with an API key. The key that
+  declared the step cannot decide it. The master key can.
+- A short-lived link (`APPROVAL_PUBLIC_URL`, default 30 minutes) can approve,
+  deny or abort without an API key. Set `APPROVAL_WEBHOOK_URL` to receive the
+  link when the approval opens.
+
+If the policy still answers `approval_required` after VaultRun recorded the
+approval, VaultRun allows that one matching step and spends the approval. A
+denial keeps the step refused. `POST /api/v1/sessions/:id/abort` cancels
+running commands, kills the container and stops the session.
 
 ## API
 
@@ -117,6 +131,10 @@ agent declares the same step again and the policy answers `"allowed": true`.
 | `POST` | `/api/v1/sessions/:id/steps` | executor | Declare a step. `200` allowed, `403` denied or waiting for approval (`approval_required: true`), `409` session stopped. |
 | `GET` | `/api/v1/sessions/:id/steps?case_id=&limit=` | viewer | List declarations, denials included. |
 | `POST` | `/api/v1/sessions/:id/steps/use` | executor | Spend an unused allowed step on an effect that does not go through `/run` (MCP tools that talk to S3, and similar). |
+| `GET` | `/api/v1/approvals` | viewer | List approvals. `?status=pending_approval` keeps only the ones still waiting. |
+| `POST` | `/api/v1/approvals/:id/approve` | executor | Approve a waiting step. Body: `{"reason":"…"}`. |
+| `POST` | `/api/v1/approvals/:id/deny` | executor | Deny a waiting step. |
+| `POST` | `/api/v1/sessions/:id/abort` | executor | Stop running commands and the session now. |
 | `POST` | `/api/v1/sessions/:id/fetch` | executor | Call an HTTPS URL from the API. Host must be in `allowed_hosts`. A named secret is attached here and redacted from the response. |
 | `POST` | `/api/v1/sessions/:id/s3` | executor | S3 call from the API. The access key stays in a named secret. |
 | `POST` | `/api/v1/sessions/:id/query` | executor | Postgres query or statement. The DSN stays in a named secret. |

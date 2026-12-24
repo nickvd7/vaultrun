@@ -378,6 +378,7 @@ func (m *Manager) ForkFromCheckpoint(ctx context.Context, opts ForkOpts) (*uuid.
 		OrgID:                  src.OrgID,
 		ReplayEnabled:          src.ReplayEnabled,
 		ForkedFromCheckpointID: &checkpoint.ID,
+		StepEnforce:            src.StepEnforce,
 		CreatedAt:              now,
 		UpdatedAt:              now,
 	}
@@ -400,11 +401,11 @@ func (m *Manager) insertForkedSession(ctx context.Context, s *models.Session) er
 		INSERT INTO sessions (
 			id, name, image, status, network_enabled, cpu_limit, memory_limit_mb,
 			timeout_seconds, workspace_path, labels, allowed_hosts, created_by,
-			org_id, replay_enabled, forked_from_checkpoint_id, created_at, updated_at
+			org_id, replay_enabled, forked_from_checkpoint_id, step_enforce, created_at, updated_at
 		) VALUES (
 			:id, :name, :image, :status, :network_enabled, :cpu_limit, :memory_limit_mb,
 			:timeout_seconds, :workspace_path, :labels, :allowed_hosts, :created_by,
-			:org_id, :replay_enabled, :forked_from_checkpoint_id, :created_at, :updated_at
+			:org_id, :replay_enabled, :forked_from_checkpoint_id, :step_enforce, :created_at, :updated_at
 		)
 	`, s)
 	return err

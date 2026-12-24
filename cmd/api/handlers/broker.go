@@ -54,8 +54,7 @@ func (bh *BrokerHandler) session(c *gin.Context) (brokerSession, bool) {
 	if !ok {
 		return brokerSession{}, false
 	}
-	if session.StoppedAt != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
+	if bh.h.refuseFrozen(c, session) {
 		return brokerSession{}, false
 	}
 	return brokerSession{id: sessionID, session: session}, true

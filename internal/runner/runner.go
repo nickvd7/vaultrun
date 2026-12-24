@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,13 +37,52 @@ type Runner struct {
 	audit          *audit.Logger
 	hook           policy.Hook
 	checkpointHook CheckpointHook // optional — nil when replay disabled
+
+	mu   sync.Mutex
+	live map[uuid.UUID]map[uint64]context.CancelFunc
+	seq  uint64
 }
 
 func New(db *sqlx.DB, docker *dockerpkg.Client, al *audit.Logger, hook policy.Hook) *Runner {
 	if hook == nil {
 		hook = policy.AllowAll{}
 	}
-	return &Runner{db: db, docker: docker, audit: al, hook: hook}
+	return &Runner{db: db, docker: docker, audit: al, hook: hook, live: map[uuid.UUID]map[uint64]context.CancelFunc{}}
+}
+
+// AbortSession cancels every command this process is running for the session.
+// The caller still kills the container: Docker cannot stop an exec by itself.
+func (r *Runner) AbortSession(sessionID uuid.UUID) {
+	r.mu.Lock()
+	cancels := r.live[sessionID]
+	delete(r.live, sessionID)
+	r.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (r *Runner) track(ctx context.Context, sessionID uuid.UUID) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	r.mu.Lock()
+	r.seq++
+	id := r.seq
+	if r.live[sessionID] == nil {
+		r.live[sessionID] = map[uint64]context.CancelFunc{}
+	}
+	r.live[sessionID][id] = cancel
+	r.mu.Unlock()
+	return ctx, func() {
+		cancel()
+		r.mu.Lock()
+		if m := r.live[sessionID]; m != nil {
+			delete(m, id)
+			if len(m) == 0 {
+				delete(r.live, sessionID)
+			}
+		}
+		r.mu.Unlock()
+	}
 }
 
 // SetCheckpointHook sets a hook for automatic checkpoint creation after command execution
@@ -100,6 +140,8 @@ func (r *Runner) Stream(ctx context.Context, req RunRequest, stdout, stderr io.W
 
 // executeImpl is the shared synchronous execution path for Execute and ExecutePrepared.
 func (r *Runner) executeImpl(ctx context.Context, req RunRequest, run *models.Run) (*models.Run, error) {
+	ctx, done := r.track(ctx, req.SessionID)
+	defer done()
 	// Snapshot workspace before execution so we can detect new/modified files afterwards.
 	preSnap := snapshotDir(req.WorkspacePath)
 
@@ -219,6 +261,8 @@ func (r *Runner) executeImpl(ctx context.Context, req RunRequest, run *models.Ru
 
 // streamImpl is the shared streaming execution path for Stream.
 func (r *Runner) streamImpl(ctx context.Context, req RunRequest, run *models.Run, stdout, stderr io.Writer) (*models.Run, error) {
+	ctx, done := r.track(ctx, req.SessionID)
+	defer done()
 	// Snapshot workspace before execution so we can detect new/modified files afterwards.
 	preSnap := snapshotDir(req.WorkspacePath)
 

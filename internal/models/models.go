@@ -15,6 +15,7 @@ import (
 const (
 	SessionStatusCreated = "created"
 	SessionStatusRunning = "running"
+	SessionStatusPaused  = "paused"
 	SessionStatusStopped = "stopped"
 	SessionStatusError   = "error"
 
@@ -73,8 +74,13 @@ const (
 	ActionStepAllowed          = "step.allowed"
 	ActionStepDenied           = "step.denied"
 	ActionStepApprovalRequired = "step.approval_required"
+	ActionStepApproved         = "step.approved"
+	ActionStepApprovalDenied   = "step.approval_denied"
 	ActionStepUsed             = "step.used"
 	ActionStepRequired         = "step.required"
+	ActionSessionPaused        = "session.paused"
+	ActionSessionResumed       = "session.resumed"
+	ActionSessionAborted       = "session.aborted"
 	ActionFetchCompleted       = "fetch.completed"
 	ActionFetchDenied          = "fetch.denied"
 	ActionBrokerCompleted      = "broker.completed"
@@ -182,10 +188,15 @@ type Session struct {
 	CreatedAt     time.Time  `db:"created_at"       json:"created_at"`
 	UpdatedAt     time.Time  `db:"updated_at"       json:"updated_at"`
 	StoppedAt     *time.Time `db:"stopped_at"       json:"stopped_at,omitempty"`
+	PausedAt      *time.Time `db:"paused_at"        json:"paused_at,omitempty"`
+	PauseReason   string     `db:"pause_reason"     json:"pause_reason,omitempty"`
 	OrgID         *uuid.UUID `db:"org_id"           json:"org_id,omitempty"`
 	// StepsOnly sessions have no container: they only record business steps
 	// (step policy) and files, and idle cleanup does not stop them (migration 027).
 	StepsOnly bool `db:"steps_only" json:"steps_only,omitempty"`
+	// StepEnforce is STEP_ENFORCE at session creation. Evidence uses this, not
+	// the setting at export time.
+	StepEnforce bool `db:"step_enforce" json:"step_enforce"`
 
 	// Session Replay (migration 011). Checkpoints are only recorded when
 	// ReplayEnabled is true.

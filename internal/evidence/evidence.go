@@ -76,6 +76,7 @@ type Pack struct {
 	Runs       []Run       `json:"runs"`
 	Files      []File      `json:"files"`
 	Steps      []Step      `json:"steps,omitempty"`
+	Approvals  []Approval  `json:"approvals,omitempty"`
 	Audit      AuditRecord `json:"audit"`
 	// Notes says what the pack leaves out (limits reached, no workspace).
 	Notes []string `json:"notes,omitempty"`
@@ -100,6 +101,7 @@ type Session struct {
 	MemoryLimitMB  int        `json:"memory_limit_mb"`
 	TimeoutSeconds int        `json:"timeout_seconds"`
 	StepsOnly      bool       `json:"steps_only,omitempty"` // no container: only declared steps and files
+	StepEnforce    bool       `json:"step_enforce"`         // STEP_ENFORCE was on when the pack was exported
 	CreatedBy      string     `json:"created_by"`
 	CreatedByName  string     `json:"created_by_name,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -144,6 +146,20 @@ type Step struct {
 	UsedEffect       string          `json:"used_effect,omitempty"`
 	UsedBy           string          `json:"used_by,omitempty"`
 	Host             string          `json:"host,omitempty"`
+}
+
+// Approval is one person's decision on a step that waited.
+type Approval struct {
+	ID          string     `json:"id"`
+	StepID      string     `json:"step_id"`
+	CaseID      string     `json:"case_id"`
+	Activity    string     `json:"activity"`
+	Status      string     `json:"status"`
+	RequestedBy string     `json:"requested_by"`
+	DecidedBy   string     `json:"decided_by,omitempty"`
+	Reason      string     `json:"reason,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DecidedAt   *time.Time `json:"decided_at,omitempty"`
 }
 
 // File is a workspace file at export time.

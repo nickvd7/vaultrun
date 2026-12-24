@@ -276,6 +276,10 @@ At the per-actor session limit the API answers 429.
 | `BROKER_S3_ENDPOINT` | | Optional S3-compatible endpoint. Callers cannot override it. |
 | `BROKER_S3_FORCE_PATH_STYLE` | `false` | Path-style S3 addressing for the broker. |
 | `STEP_TTL_SECONDS` | `0` | Unused allowed steps older than this cannot be spent. `0` = no expiry. |
+| `APPROVAL_WEBHOOK_URL` | | POST when a step starts waiting for a person. The body includes a short-lived `link` when `APPROVAL_PUBLIC_URL` is set. |
+| `APPROVAL_PUBLIC_URL` | | Origin of the approval page, for example `https://proofline.example`. |
+| `APPROVAL_LINK_TTL_SECONDS` | `1800` | How long that link can approve, deny or abort. |
+| `APPROVAL_WEBHOOK_SECRET` | | Sent as `X-Approval-Secret` to `APPROVAL_WEBHOOK_URL`. The Proofline notify endpoint refuses a call without it. |
 
 ---
 

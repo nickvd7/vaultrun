@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- **Approval queue.** A step the policy marks `approval_required` is stored as `pending_approval`. `GET /api/v1/approvals`, `POST /api/v1/approvals/:id/approve` and `/deny` record the person, the time and the reason. While a session waits, VaultRun snapshots the workspace and pauses the container. `POST /api/v1/sessions/:id/abort` stops running commands and the session. Evidence packs record `session.step_enforce` and the approvals.
+
 ### Security
 - **Production step enforcement.** `make prod-env`, the DigitalOcean Compose overlay and the Helm chart set `STEP_ENFORCE=true`. The process default stays `false` so the quickstart keeps working.
 - **Credential broker for S3, Postgres, MongoDB and GitHub.** `POST /sessions/:id/s3`, `/query`, `/mongo` and `/github` keep the secret in the API. With `MCP_BROKER=true`, the matching MCP tools call those endpoints and the MCP process does not load the credentials.

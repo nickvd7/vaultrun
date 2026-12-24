@@ -21,10 +21,10 @@ func CreateSession(ctx context.Context, db *sqlx.DB, s *models.Session) error {
 	q := `
 		INSERT INTO sessions (id, name, image, status, network_enabled, cpu_limit,
 		    memory_limit_mb, timeout_seconds, workspace_path, labels, allowed_hosts,
-		    created_by, org_id, replay_enabled, steps_only, created_at, updated_at)
+		    created_by, org_id, replay_enabled, steps_only, step_enforce, created_at, updated_at)
 		VALUES (:id, :name, :image, :status, :network_enabled, :cpu_limit,
 		    :memory_limit_mb, :timeout_seconds, :workspace_path, :labels, :allowed_hosts,
-		    :created_by, :org_id, :replay_enabled, :steps_only, :created_at, :updated_at)
+		    :created_by, :org_id, :replay_enabled, :steps_only, :step_enforce, :created_at, :updated_at)
 	`
 	_, err := db.NamedExecContext(ctx, q, s)
 	return err
@@ -105,9 +105,29 @@ func FailSession(ctx context.Context, db *sqlx.DB, id uuid.UUID) error {
 
 func StopSession(ctx context.Context, db *sqlx.DB, id uuid.UUID) error {
 	_, err := db.ExecContext(ctx,
-		`UPDATE sessions SET status = $1, stopped_at = NOW(), updated_at = NOW() WHERE id = $2`,
+		`UPDATE sessions SET status = $1, stopped_at = NOW(), paused_at = NULL, pause_reason = '', updated_at = NOW() WHERE id = $2`,
 		models.SessionStatusStopped, id,
 	)
+	return err
+}
+
+// PauseSession marks a session frozen while it waits for a person.
+func PauseSession(ctx context.Context, db *sqlx.DB, id uuid.UUID, reason string) error {
+	_, err := db.ExecContext(ctx, `
+		UPDATE sessions
+		SET status = $1, paused_at = NOW(), pause_reason = $2, updated_at = NOW()
+		WHERE id = $3 AND stopped_at IS NULL`,
+		models.SessionStatusPaused, reason, id)
+	return err
+}
+
+// ResumeSession clears an approval pause. A stopped session stays stopped.
+func ResumeSession(ctx context.Context, db *sqlx.DB, id uuid.UUID) error {
+	_, err := db.ExecContext(ctx, `
+		UPDATE sessions
+		SET status = $1, paused_at = NULL, pause_reason = '', updated_at = NOW()
+		WHERE id = $2 AND stopped_at IS NULL AND paused_at IS NOT NULL`,
+		models.SessionStatusRunning, id)
 	return err
 }
 

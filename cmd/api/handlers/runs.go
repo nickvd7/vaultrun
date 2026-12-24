@@ -143,8 +143,7 @@ func (rh *RunHandler) Execute(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if session.StoppedAt != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
+	if rh.h.refuseFrozen(c, session) {
 		return
 	}
 	if session.ContainerID == nil || session.Status != models.SessionStatusRunning {
@@ -239,8 +238,7 @@ func (rh *RunHandler) Stream(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if session.StoppedAt != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
+	if rh.h.refuseFrozen(c, session) {
 		return
 	}
 	if session.ContainerID == nil || session.Status != models.SessionStatusRunning {
@@ -407,8 +405,7 @@ func (rh *RunHandler) Async(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if session.StoppedAt != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "session is stopped"})
+	if rh.h.refuseFrozen(c, session) {
 		return
 	}
 	if session.ContainerID == nil || session.Status != models.SessionStatusRunning {

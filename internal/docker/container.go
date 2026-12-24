@@ -353,6 +353,22 @@ func (c *Client) CreateSandbox(ctx context.Context, cfg SandboxConfig) (string, 
 	return resp.ID, nil
 }
 
+// PauseSandbox freezes every process in the container. The container keeps
+// its memory; it uses no CPU until UnpauseSandbox.
+func (c *Client) PauseSandbox(ctx context.Context, containerID string) error {
+	return c.inner.ContainerPause(ctx, containerID)
+}
+
+// UnpauseSandbox resumes a container frozen by PauseSandbox.
+func (c *Client) UnpauseSandbox(ctx context.Context, containerID string) error {
+	return c.inner.ContainerUnpause(ctx, containerID)
+}
+
+// KillSandbox sends SIGKILL so a running command stops immediately.
+func (c *Client) KillSandbox(ctx context.Context, containerID string) error {
+	return c.inner.ContainerKill(ctx, containerID, "SIGKILL")
+}
+
 // StopSandbox stops and removes the container, then cleans up any associated
 // per-session network and iptables egress rules.
 func (c *Client) StopSandbox(ctx context.Context, containerID string) error {

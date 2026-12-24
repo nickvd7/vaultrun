@@ -109,6 +109,12 @@ func main() {
 			"length", len(cfg.Auth.MasterKey))
 	}
 
+	if !cfg.Auth.StepEnforce {
+		slog.Warn("STEP_ENFORCE is off: runs, file writes and fetches are not bound to an allowed step, " +
+			"and an evidence pack from this process is advisory. Set STEP_ENFORCE=true for production " +
+			"(make prod-env does this).")
+	}
+
 	if problems := cfg.ProductionProblems(); len(problems) > 0 {
 		if !cfg.Production.InsecureDev {
 			for _, msg := range problems {

@@ -139,6 +139,14 @@ type AuthConfig struct {
 	StepEnforce bool
 	// STEP_TTL_SECONDS: unused allowed steps older than this cannot be consumed. 0 = no expiry.
 	StepTTLSeconds int
+	// APPROVAL_WEBHOOK_URL receives a POST when a step starts waiting for a person.
+	ApprovalWebhookURL string
+	// APPROVAL_PUBLIC_URL is the Proofline (or other) origin of the approval page.
+	ApprovalPublicURL string
+	// APPROVAL_API_URL is the VaultRun origin written into the approval link.
+	ApprovalAPIURL string
+	// APPROVAL_LINK_TTL is how long a short-lived approval link stays valid.
+	ApprovalLinkTTL time.Duration
 }
 
 // BrokerConfig is where the API sends credentialed S3 calls.
@@ -337,6 +345,10 @@ func Load() (*Config, error) {
 			StepPolicyVerifyResponse: func() bool { v, _ := strconv.ParseBool(getEnv("STEP_POLICY_VERIFY_RESPONSE", "false")); return v }(),
 			StepEnforce:              func() bool { v, _ := strconv.ParseBool(getEnv("STEP_ENFORCE", "false")); return v }(),
 			StepTTLSeconds:           envNonNegInt("STEP_TTL_SECONDS", 0),
+			ApprovalWebhookURL:       getEnv("APPROVAL_WEBHOOK_URL", ""),
+			ApprovalPublicURL:        getEnv("APPROVAL_PUBLIC_URL", ""),
+			ApprovalAPIURL:           getEnv("APPROVAL_API_URL", ""),
+			ApprovalLinkTTL:          time.Duration(envNonNegInt("APPROVAL_LINK_TTL_SECONDS", 1800)) * time.Second,
 		},
 		Broker: BrokerConfig{
 			S3Region:         getEnv("BROKER_S3_REGION", "us-east-1"),

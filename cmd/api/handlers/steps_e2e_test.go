@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -70,13 +71,18 @@ func stepsRouter(t *testing.T, hook policy.StepHook) *gin.Engine {
 	stepsH := handlers.NewStepsHandler(hub, steps.NewService(steps.NewPGRepo(testDB), hook))
 	api.POST("/sessions/:id/steps", stepsH.Declare)
 	api.GET("/sessions/:id/steps", stepsH.List)
+	ah := handlers.NewApprovalsHandler(hub)
+	api.GET("/approvals", ah.List)
+	api.POST("/approvals/:id/approve", ah.Approve)
+	api.POST("/approvals/:id/deny", ah.Deny)
+	api.POST("/sessions/:id/abort", ah.Abort)
 	return r
 }
 
 func truncateStepTables(t *testing.T) {
 	t.Helper()
 	truncateFeatureTables(t)
-	if _, err := testDB.Exec(`TRUNCATE session_steps`); err != nil {
+	if _, err := testDB.Exec(`TRUNCATE session_steps, step_approvals`); err != nil {
 		t.Fatalf("truncate session_steps: %v", err)
 	}
 }
@@ -376,5 +382,70 @@ func TestStepsApprovalRequired(t *testing.T) {
 	if waited["status"] != "pending" || used["status"] != "approved" || used["by"] != "controller@example.com" ||
 		used["note"] != "invoice checked" || used["args"] != nil {
 		t.Fatalf("approval metadata: %v / %v", waited, used)
+	}
+}
+
+func TestApprovalQueueAllowsAfterAPersonApproves(t *testing.T) {
+	truncateStepTables(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"allowed":false,"approval_required":true,"reason":"needs a person"}`))
+	}))
+	t.Cleanup(srv.Close)
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := stepsRouter(t, hook)
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+
+	w := rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", `{"activity":"pay out","args":{"amount":10}}`, keyHdr(key))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("declare: %d %s", w.Code, w.Body)
+	}
+	var declared struct {
+		Status     string `json:"status"`
+		ApprovalID string `json:"approval_id"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &declared) != nil || declared.Status != "pending_approval" || declared.ApprovalID == "" {
+		t.Fatalf("pending: %s", w.Body)
+	}
+	var paused string
+	if err := testDB.Get(&paused, `SELECT status FROM sessions WHERE id = $1`, sid); err != nil || paused != "paused" {
+		t.Fatalf("session status %q %v", paused, err)
+	}
+
+	// The key that asked cannot approve its own step.
+	w = rec(r, "POST", "/api/v1/approvals/"+declared.ApprovalID+"/approve", `{"reason":"self"}`, keyHdr(key))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("four eyes: %d %s", w.Code, w.Body)
+	}
+
+	w = rec(r, "GET", "/api/v1/approvals?status=pending_approval", "", masterHdr())
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), declared.ApprovalID) {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+
+	w = rec(r, "POST", "/api/v1/approvals/"+declared.ApprovalID+"/approve", `{"reason":"invoice checked"}`, masterHdr())
+	if w.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+
+	w = rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", `{"activity":"pay out","args":{"amount":10}}`, keyHdr(key))
+	if w.Code != http.StatusOK {
+		t.Fatalf("redeclare: %d %s", w.Code, w.Body)
+	}
+	var again struct {
+		Allowed bool   `json:"allowed"`
+		Status  string `json:"status"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &again) != nil || !again.Allowed || again.Status != "allowed" {
+		t.Fatalf("allowed after approval: %s", w.Body)
+	}
+
+	w = rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/abort", `{"reason":"stop"}`, masterHdr())
+	if w.Code != http.StatusOK {
+		t.Fatalf("abort: %d %s", w.Code, w.Body)
 	}
 }

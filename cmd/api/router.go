@@ -321,6 +321,16 @@ func newRouter(
 	authGroup.GET("/sessions/:id/steps", stepsH.List)
 	authGroup.POST("/sessions/:id/steps/use", stepsH.Use)
 
+	approvalsH := handlers.NewApprovalsHandler(hub)
+	authGroup.GET("/approvals", approvalsH.List)
+	authGroup.POST("/approvals/:id/approve", approvalsH.Approve)
+	authGroup.POST("/approvals/:id/deny", approvalsH.Deny)
+	authGroup.POST("/sessions/:id/abort", approvalsH.Abort)
+	// Short-lived links: the token is the credential, so these routes take no API key.
+	api.POST("/approval-links/:id/approve", approvalsH.LinkApprove)
+	api.POST("/approval-links/:id/deny", approvalsH.LinkDeny)
+	api.POST("/approval-links/:id/abort", approvalsH.LinkAbort)
+
 	fetchH := handlers.NewFetchHandler(hub)
 	authGroup.POST("/sessions/:id/fetch", fetchH.Fetch)
 	brokerH := handlers.NewBrokerHandler(hub)

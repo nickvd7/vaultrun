@@ -17,6 +17,7 @@ and speaks **MCP `2026-07-28`** (stateless Streamable HTTP) with fallback for ol
 | Verify evidence | MCP `verify_evidence` + `POST /api/v1/verify/evidence` (sealed digest/HMAC export) |
 | Agent memory | `memory_set` / `memory_get` / `memory_list` / `memory_delete` → `.vaultrun/memory/` in session workspace |
 | MCP Apps | `ui://vaultrun/session-panel` (+ tool UI meta); disable with `MCP_APPS_ENABLED=false` |
+| Meta tools | Off by default. `MCP_META_TOOLS=true` lists only `search_tools` and `call_tool` |
 | OAuth / EMA (server) | PRM at `/.well-known/oauth-protected-resource` when `MCP_OAUTH_ISSUERS` is set; optional introspection |
 
 Tool arguments accept normal JSON types (booleans, numbers, objects, arrays); the server coerces them for handlers. Nested values such as `env` or command `args` may be sent as JSON objects/arrays or as JSON strings.

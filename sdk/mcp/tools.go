@@ -767,6 +767,10 @@ func (s *server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	}
 
 	switch name {
+	case "search_tools":
+		return s.toolSearchTools(ctx, args)
+	case "call_tool":
+		return s.toolCallTool(ctx, args)
 	case "create_session":
 		return s.toolCreateSession(ctx, args)
 	case "list_sessions":

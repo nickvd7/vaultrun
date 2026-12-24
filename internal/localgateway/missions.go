@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -93,6 +94,9 @@ func (c *httpMissionAPI) doJSON(ctx context.Context, method, path string, body, 
 		return err
 	}
 	req.Header.Set("X-API-Key", c.apiKey)
+	if claim := strings.TrimSpace(os.Getenv("LOCAL_GATEWAY_ACTING_USER_CLAIM")); claim != "" {
+		req.Header.Set("X-VaultRun-Acting-User", claim)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

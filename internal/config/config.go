@@ -126,6 +126,9 @@ type WorkspaceConfig struct {
 type AuthConfig struct {
 	MasterKey     string
 	OPAPolicyFile string // optional path to a Rego policy file; empty = AllowAll
+	// ActingUserSecret verifies X-VaultRun-Acting-User. Empty rejects a claim
+	// that is present. A name in the request body is never the acting user.
+	ActingUserSecret string // ACTING_USER_SECRET
 
 	// Step policy: an HTTP endpoint asked whether a declared business step may
 	// happen (POST /sessions/:id/steps). Empty URL = every step is allowed.
@@ -340,8 +343,9 @@ func Load() (*Config, error) {
 			ArtifactS3ForcePathStyle:  func() bool { v, _ := strconv.ParseBool(getEnv("ARTIFACT_S3_FORCE_PATH_STYLE", "false")); return v }(),
 		},
 		Auth: AuthConfig{
-			MasterKey:     getEnv("MASTER_API_KEY", ""),
-			OPAPolicyFile: getEnv("OPA_POLICY_FILE", ""),
+			MasterKey:        getEnv("MASTER_API_KEY", ""),
+			OPAPolicyFile:    getEnv("OPA_POLICY_FILE", ""),
+			ActingUserSecret: getEnv("ACTING_USER_SECRET", ""),
 
 			StepPolicyURL:    getEnv("STEP_POLICY_URL", ""),
 			StepPolicySecret: getEnv("STEP_POLICY_SECRET", ""),

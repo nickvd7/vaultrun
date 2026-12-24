@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,12 +28,9 @@ func (g *Gateway) RunChatLoop(ctx context.Context, req ChatRequest, conversation
 		return nil, &GatewayError{Status: 400, Code: "invalid_request", Message: err.Error()}
 	}
 
-	model := strings.TrimSpace(req.Model)
-	if model == "" {
-		model = g.cfg.DefaultModel
-	}
-	if model == "" {
-		return nil, &GatewayError{Status: 400, Code: "invalid_request", Message: "model is required (or set LOCAL_GATEWAY_DEFAULT_MODEL)"}
+	model, err := g.cfg.ResolveModel(req.Model)
+	if err != nil {
+		return nil, &GatewayError{Status: 400, Code: "invalid_request", Message: err.Error()}
 	}
 
 	sessionID, err := g.ensureSession(ctx, conversationKey, explicitSessionID)

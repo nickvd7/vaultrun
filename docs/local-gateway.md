@@ -80,7 +80,12 @@ Auto-created sessions use `LOCAL_GATEWAY_DEFAULT_IMAGE` (default `python:3.12-sl
 | `VAULTRUN_API_KEY` | *(required)* | VaultRun API key (`vr_…`) |
 | `LOCAL_GATEWAY_UPSTREAM_URL` | `http://127.0.0.1:11434` | OpenAI-compat upstream (operator-only; never from request body) |
 | `LOCAL_GATEWAY_PORT` | `127.0.0.1:8091` | Listen address (loopback by default; set `:8091` only if LAN bind is intentional) |
-| `LOCAL_GATEWAY_DEFAULT_MODEL` | — | Used when client omits `model` |
+| `LOCAL_GATEWAY_DEFAULT_MODEL` | — | Used when client omits `model` and no profile is set |
+| `LOCAL_GATEWAY_PROFILE` | — | `budget`, `balanced` or `quality` when the client omits `model` |
+| `LOCAL_GATEWAY_MODEL_BUDGET` | — | Model for the `budget` profile |
+| `LOCAL_GATEWAY_MODEL_BALANCED` | — | Model for the `balanced` profile |
+| `LOCAL_GATEWAY_MODEL_QUALITY` | — | Model for the `quality` profile |
+| `LOCAL_GATEWAY_ACTING_USER_CLAIM` | — | Signed claim sent as `X-VaultRun-Acting-User` |
 | `LOCAL_GATEWAY_DEFAULT_IMAGE` | `python:3.12-slim` | Sandbox image for auto sessions |
 | `LOCAL_GATEWAY_NETWORK_ENABLED` | `false` | Enable sandbox network |
 | `LOCAL_GATEWAY_MAX_TOOL_LOOPS` | `8` | Cap model↔tool iterations (1–32) |

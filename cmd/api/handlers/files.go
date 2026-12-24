@@ -78,10 +78,10 @@ func (fh *FileHandler) Upload(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if fh.h.refuseFrozen(c, session) {
+	if fh.h.refuseFrozenSandbox(c, session) {
 		return
 	}
-	if _, ok := fh.h.consumeStep(c, sessionID, ticketFromForm(c), "file.upload"); !ok {
+	if _, ok := fh.h.consumeStep(c, session, ticketFromForm(c), "file.upload"); !ok {
 		return
 	}
 
@@ -290,7 +290,7 @@ func (fh *FileHandler) Delete(c *gin.Context) {
 	if fh.h.refuseFrozen(c, session) {
 		return
 	}
-	if _, ok := fh.h.consumeStep(c, sessionID, ticketFromQuery(c), "file.delete"); !ok {
+	if _, ok := fh.h.consumeStep(c, session, ticketFromQuery(c), "file.delete"); !ok {
 		return
 	}
 

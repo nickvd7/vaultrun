@@ -327,9 +327,11 @@ func newRouter(
 	authGroup.POST("/approvals/:id/deny", approvalsH.Deny)
 	authGroup.POST("/sessions/:id/abort", approvalsH.Abort)
 	// Short-lived links: the token is the credential, so these routes take no API key.
-	api.POST("/approval-links/:id/approve", approvalsH.LinkApprove)
-	api.POST("/approval-links/:id/deny", approvalsH.LinkDeny)
-	api.POST("/approval-links/:id/abort", approvalsH.LinkAbort)
+	// They are rate-limited by IP. The token is accepted only in the body.
+	linkLimit := middleware.RateLimit(30)
+	api.POST("/approval-links/:id/approve", linkLimit, approvalsH.LinkApprove)
+	api.POST("/approval-links/:id/deny", linkLimit, approvalsH.LinkDeny)
+	api.POST("/approval-links/:id/abort", linkLimit, approvalsH.LinkAbort)
 
 	fetchH := handlers.NewFetchHandler(hub)
 	authGroup.POST("/sessions/:id/fetch", fetchH.Fetch)

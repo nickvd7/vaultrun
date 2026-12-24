@@ -206,9 +206,35 @@ func (sh *StepsHandler) consumeMatchingApproval(c *gin.Context, session *models.
 	ctx := c.Request.Context()
 	digest := approvals.Digest(session.ID, rec.CaseID, rec.Activity, rec.Args)
 	approved, err := approvals.UnusedApproved(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest)
-	if err != nil || approved == nil {
-		// The policy may have allowed the step after its own approval. Resume
-		// if nothing is still waiting.
+	if err != nil {
+		slog.Error("load approved approval", "err", err)
+		return
+	}
+	if approved == nil {
+		// The policy allowed the step after its own approval. Close the
+		// matching queue item, otherwise the session stays paused.
+		if pending, perr := approvals.Pending(ctx, sh.h.db, session.ID, rec.CaseID, rec.Activity, digest); perr != nil {
+			slog.Error("load pending approval", "err", perr)
+			return
+		} else if pending != nil {
+			by, reason := rec.Actor, "policy allowed the step"
+			if a := policy.ApprovalFromDetails(rec.Details); a != nil {
+				if a.By != "" {
+					by = a.By
+				}
+				if a.Note != "" {
+					reason = a.Note
+				}
+			}
+			decided, derr := approvals.Decide(ctx, sh.h.db, pending.ID, true, by, reason, true)
+			if derr != nil {
+				slog.Error("close pending approval", "err", derr)
+				return
+			}
+			approved = decided
+		}
+	}
+	if approved == nil {
 		sh.h.resumeAfterApproval(ctx, session.ID, rec.Actor)
 		return
 	}

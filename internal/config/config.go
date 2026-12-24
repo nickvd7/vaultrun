@@ -147,6 +147,8 @@ type AuthConfig struct {
 	ApprovalAPIURL string
 	// APPROVAL_LINK_TTL is how long a short-lived approval link stays valid.
 	ApprovalLinkTTL time.Duration
+	// APPROVAL_WEBHOOK_SECRET is sent as X-Approval-Secret to the webhook.
+	ApprovalWebhookSecret string
 }
 
 // BrokerConfig is where the API sends credentialed S3 calls.
@@ -349,6 +351,7 @@ func Load() (*Config, error) {
 			ApprovalPublicURL:        getEnv("APPROVAL_PUBLIC_URL", ""),
 			ApprovalAPIURL:           getEnv("APPROVAL_API_URL", ""),
 			ApprovalLinkTTL:          time.Duration(envNonNegInt("APPROVAL_LINK_TTL_SECONDS", 1800)) * time.Second,
+			ApprovalWebhookSecret:    getEnv("APPROVAL_WEBHOOK_SECRET", ""),
 		},
 		Broker: BrokerConfig{
 			S3Region:         getEnv("BROKER_S3_REGION", "us-east-1"),

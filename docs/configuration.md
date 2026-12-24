@@ -279,6 +279,7 @@ At the per-actor session limit the API answers 429.
 | `APPROVAL_WEBHOOK_URL` | | POST when a step starts waiting for a person. The body includes a short-lived `link` when `APPROVAL_PUBLIC_URL` is set. |
 | `APPROVAL_PUBLIC_URL` | | Origin of the approval page, for example `https://proofline.example`. |
 | `APPROVAL_LINK_TTL_SECONDS` | `1800` | How long that link can approve, deny or abort. |
+| `APPROVAL_WEBHOOK_SECRET` | | Sent as `X-Approval-Secret` to `APPROVAL_WEBHOOK_URL`. The Proofline notify endpoint refuses a call without it. |
 
 ---
 

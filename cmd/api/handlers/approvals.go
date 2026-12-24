@@ -71,9 +71,13 @@ func (h *Hub) pauseForApproval(ctx context.Context, session *models.Session, act
 			}
 		}
 	}
+	// Stop commands this process is already running. Pause then freezes the rest.
+	if h.runner != nil {
+		h.runner.AbortSession(session.ID)
+	}
 	if h.docker != nil && session.ContainerID != nil {
 		if err := h.docker.PauseSandbox(ctx, *session.ContainerID); err != nil {
-			slog.Warn("approval pause failed", "session_id", session.ID, "err", err)
+			slog.Error("approval pause failed; session stays marked paused so new work is refused", "session_id", session.ID, "err", err)
 		}
 	}
 	if err := dbpkg.PauseSession(ctx, h.db, session.ID, "pending_approval"); err != nil {
@@ -139,6 +143,9 @@ func (h *Hub) notifyApproval(a *approvals.Approval, token string) {
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if secret := h.cfg.Auth.ApprovalWebhookSecret; secret != "" {
+			req.Header.Set("X-Approval-Secret", secret)
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			slog.Warn("approval webhook failed", "err", err)
@@ -192,11 +199,8 @@ func (ah *ApprovalsHandler) decide(c *gin.Context, approve bool, viaToken bool) 
 	actor := ""
 	allowSame := false
 	if viaToken {
-		token := req.Token
-		if token == "" {
-			token = c.Query("token")
-		}
-		if err := approvals.CheckToken(a, token); err != nil {
+		// The token stays in the body. A query string ends up in logs and Referer.
+		if err := approvals.CheckToken(a, req.Token); err != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": "approval link is invalid or expired"})
 			return
 		}
@@ -271,11 +275,7 @@ func (ah *ApprovalsHandler) LinkAbort(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "approval not found"})
 		return
 	}
-	token := req.Token
-	if token == "" {
-		token = c.Query("token")
-	}
-	if err := approvals.CheckToken(a, token); err != nil {
+	if err := approvals.CheckToken(a, req.Token); err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"error": "approval link is invalid or expired"})
 		return
 	}

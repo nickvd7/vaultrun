@@ -76,6 +76,9 @@ func stepsRouter(t *testing.T, hook policy.StepHook) *gin.Engine {
 	api.POST("/approvals/:id/approve", ah.Approve)
 	api.POST("/approvals/:id/deny", ah.Deny)
 	api.POST("/sessions/:id/abort", ah.Abort)
+	r.POST("/api/v1/approval-links/:id/approve", ah.LinkApprove)
+	r.POST("/api/v1/approval-links/:id/deny", ah.LinkDeny)
+	r.POST("/api/v1/approval-links/:id/abort", ah.LinkAbort)
 	return r
 }
 
@@ -447,5 +450,223 @@ func TestApprovalQueueAllowsAfterAPersonApproves(t *testing.T) {
 	w = rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/abort", `{"reason":"stop"}`, masterHdr())
 	if w.Code != http.StatusOK {
 		t.Fatalf("abort: %d %s", w.Code, w.Body)
+	}
+}
+
+func approvalHook(t *testing.T) policy.StepHook {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"allowed":false,"approval_required":true,"reason":"needs a person"}`))
+	}))
+	t.Cleanup(srv.Close)
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hook
+}
+
+func declarePending(t *testing.T, r *gin.Engine, key string, sid uuid.UUID, body string) string {
+	t.Helper()
+	w := rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", body, keyHdr(key))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("declare: %d %s", w.Code, w.Body)
+	}
+	var declared struct {
+		Status     string `json:"status"`
+		ApprovalID string `json:"approval_id"`
+		Token      string `json:"token"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &declared) != nil || declared.ApprovalID == "" || declared.Token != "" {
+		t.Fatalf("pending response leaked a token or missed the id: %s", w.Body)
+	}
+	if strings.Contains(w.Body.String(), "token") {
+		t.Fatalf("declare response mentions a token: %s", w.Body)
+	}
+	return declared.ApprovalID
+}
+
+func TestApprovalSecurityRefusesForeignKeysTokensAndReplay(t *testing.T) {
+	truncateStepTables(t)
+	r := stepsRouter(t, approvalHook(t))
+	key, principal := issueKey(t, r, "agent")
+	other, _ := issueKey(t, r, "other")
+	sid := seedFeatureSession(t, principal, nil, false)
+	id := declarePending(t, r, key, sid, `{"activity":"pay out","args":{"amount":10}}`)
+
+	w := rec(r, "GET", "/api/v1/approvals?status=pending_approval", "", keyHdr(other))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), id) {
+		t.Fatalf("foreign list: %d %s", w.Code, w.Body)
+	}
+	w = rec(r, "POST", "/api/v1/approvals/"+id+"/approve", `{"reason":"no"}`, keyHdr(other))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("foreign approve: %d %s", w.Code, w.Body)
+	}
+	w = rec(r, "POST", "/api/v1/approval-links/"+id+"/approve?token=stolen", `{"decided_by":"manager","reason":"ok"}`, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("query token: %d %s", w.Code, w.Body)
+	}
+	w = rec(r, "POST", "/api/v1/approval-links/"+id+"/approve", `{"token":"nope","decided_by":"manager","reason":"ok"}`, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("wrong token: %d %s", w.Code, w.Body)
+	}
+
+	var token string
+	// The raw token is only in the webhook. Recreate it by opening is impossible,
+	// so read the hash and reject a guessed token; the positive link path uses
+	// a webhook capture below.
+	if err := testDB.Get(&token, `SELECT token_hash FROM step_approvals WHERE id = $1`, id); err != nil || token == "" {
+		t.Fatalf("token hash: %q %v", token, err)
+	}
+	w = rec(r, "GET", "/api/v1/approvals?status=pending_approval", "", masterHdr())
+	if strings.Contains(w.Body.String(), token) || strings.Contains(w.Body.String(), "token_hash") {
+		t.Fatalf("list leaked token material: %s", w.Body)
+	}
+
+	w = rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", `{"activity":"pay out","args":{"amount":99}}`, keyHdr(key))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("other args: %d %s", w.Code, w.Body)
+	}
+	var paused string
+	if err := testDB.Get(&paused, `SELECT status FROM sessions WHERE id = $1`, sid); err != nil || paused != "paused" {
+		t.Fatalf("still paused: %q %v", paused, err)
+	}
+
+	w = rec(r, "POST", "/api/v1/approvals/"+id+"/deny", `{"reason":"too high"}`, masterHdr())
+	if w.Code != http.StatusOK {
+		t.Fatalf("deny: %d %s", w.Code, w.Body)
+	}
+	w = rec(r, "POST", "/api/v1/approvals/"+id+"/approve", `{"reason":"again"}`, masterHdr())
+	if w.Code != http.StatusConflict {
+		t.Fatalf("replay: %d %s", w.Code, w.Body)
+	}
+	w = rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", `{"activity":"pay out","args":{"amount":10}}`, keyHdr(key))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "too high") {
+		t.Fatalf("denied step stayed refused: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestApprovalLinkApprovesOnceAndPolicyAllowResumes(t *testing.T) {
+	truncateStepTables(t)
+	got := make(chan string, 1)
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"allowed":false,"approval_required":true,"reason":"needs a person"}`))
+	}))
+	t.Cleanup(hookSrv.Close)
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Approval-Secret") != "s3cret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body struct {
+			Link string `json:"link"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got <- body.Link
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(webhook.Close)
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	cfg := &config.Config{
+		Auth: config.AuthConfig{
+			MasterKey: testMasterKey, ApprovalWebhookURL: webhook.URL, ApprovalWebhookSecret: "s3cret",
+			ApprovalPublicURL: "https://proofline.example", ApprovalAPIURL: "https://vault.example",
+			ApprovalLinkTTL: 30 * time.Minute,
+		},
+		Workspace: config.WorkspaceConfig{BaseDir: os.TempDir(), MaxFileMB: 100},
+	}
+	al := audit.New(testDB, testHMACKey)
+	hub := handlers.NewHub(testDB, nil, workspace.New(cfg.Workspace.BaseDir), nil, al, cfg,
+		policy.AllowAll{}, nil, nil, nil, nil)
+	api := engine.Group("/api/v1", middleware.APIKeyAuth(testDB, testMasterKey, nil))
+	api.POST("/keys", handlers.NewKeyHandler(hub).Create)
+	hook, err := policy.NewWebhookStepHook(hookSrv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stepsH := handlers.NewStepsHandler(hub, steps.NewService(steps.NewPGRepo(testDB), hook))
+	api.POST("/sessions/:id/steps", stepsH.Declare)
+	ah := handlers.NewApprovalsHandler(hub)
+	engine.POST("/api/v1/approval-links/:id/approve", ah.LinkApprove)
+	engine.POST("/api/v1/approval-links/:id/deny", ah.LinkDeny)
+
+	key, principal := issueKey(t, engine, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+	id := declarePending(t, engine, key, sid, `{"activity":"pay out","args":{"amount":10}}`)
+
+	var link string
+	select {
+	case link = <-got:
+	case <-time.After(3 * time.Second):
+		t.Fatal("webhook did not receive the approval link")
+	}
+	if !strings.Contains(link, "token=") || !strings.Contains(link, id) {
+		t.Fatalf("link: %s", link)
+	}
+	token := link[strings.Index(link, "token=")+len("token="):]
+	if i := strings.Index(token, "&"); i >= 0 {
+		token = token[:i]
+	}
+
+	w := rec(engine, "POST", "/api/v1/approval-links/"+id+"/approve", `{"token":"`+token+`","decided_by":"`+principal+`","reason":"self"}`, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("link four eyes: %d %s", w.Code, w.Body)
+	}
+	w = rec(engine, "POST", "/api/v1/approval-links/"+id+"/approve", `{"token":"`+token+`","decided_by":"manager","reason":"checked"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("link approve: %d %s", w.Code, w.Body)
+	}
+	w = rec(engine, "POST", "/api/v1/approval-links/"+id+"/approve", `{"token":"`+token+`","decided_by":"manager","reason":"again"}`, nil)
+	if w.Code != http.StatusForbidden && w.Code != http.StatusConflict {
+		t.Fatalf("token replay: %d %s", w.Code, w.Body)
+	}
+	var status string
+	if err := testDB.Get(&status, `SELECT status FROM sessions WHERE id = $1`, sid); err != nil || status == "paused" {
+		t.Fatalf("session stayed paused: %q %v", status, err)
+	}
+}
+
+func TestPolicyAllowClosesPendingApprovalAndResumes(t *testing.T) {
+	truncateStepTables(t)
+	allowed := false
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ok := allowed
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if !ok {
+			_, _ = w.Write([]byte(`{"allowed":false,"approval_required":true,"reason":"needs a person"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"allowed":true,"details":{"approval":{"id":7,"status":"approved","by":"controller@example.com","note":"invoice checked"}}}`))
+	}))
+	t.Cleanup(srv.Close)
+	hook, err := policy.NewWebhookStepHook(srv.URL, policy.WebhookOptions{Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := stepsRouter(t, hook)
+	key, principal := issueKey(t, r, "agent")
+	sid := seedFeatureSession(t, principal, nil, false)
+	declarePending(t, r, key, sid, `{"case_id":"inv-1","activity":"pay out"}`)
+
+	mu.Lock()
+	allowed = true
+	mu.Unlock()
+	w := rec(r, "POST", "/api/v1/sessions/"+sid.String()+"/steps", `{"case_id":"inv-1","activity":"pay out"}`, keyHdr(key))
+	if w.Code != http.StatusOK {
+		t.Fatalf("policy allow: %d %s", w.Code, w.Body)
+	}
+	var status, approval string
+	if err := testDB.Get(&status, `SELECT status FROM sessions WHERE id = $1`, sid); err != nil || status == "paused" {
+		t.Fatalf("session stayed paused after the policy allowed the step: %q %v", status, err)
+	}
+	if err := testDB.Get(&approval, `SELECT status FROM step_approvals WHERE session_id = $1`, sid); err != nil || approval != "approved" {
+		t.Fatalf("queue item: %q %v", approval, err)
 	}
 }

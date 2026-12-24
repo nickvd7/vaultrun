@@ -44,6 +44,14 @@ type Config struct {
 	RateLimitPerMin int
 	// DefaultModel is injected when the client omits "model".
 	DefaultModel string
+	// Profile is budget, balanced or quality when the client omits "model".
+	Profile string
+	// ModelBudget, ModelBalanced and ModelQuality are the models those profiles use.
+	ModelBudget   string
+	ModelBalanced string
+	ModelQuality  string
+	// ActingUserClaim is a signed claim forwarded to the API. Empty sends none.
+	ActingUserClaim string
 	// RunTimeoutSeconds default for vaultrun_run_command when the model omits it.
 	RunTimeoutSeconds int
 	// MaxRunTimeoutSeconds hard cap for per-run timeouts.
@@ -71,6 +79,11 @@ func LoadConfigFromEnv() (Config, error) {
 		MaxFileBytes:         envInt("LOCAL_GATEWAY_MAX_FILE_BYTES", 256<<10),
 		RateLimitPerMin:      envInt("LOCAL_GATEWAY_RATE_LIMIT", 60),
 		DefaultModel:         os.Getenv("LOCAL_GATEWAY_DEFAULT_MODEL"),
+		Profile:              os.Getenv("LOCAL_GATEWAY_PROFILE"),
+		ModelBudget:          os.Getenv("LOCAL_GATEWAY_MODEL_BUDGET"),
+		ModelBalanced:        os.Getenv("LOCAL_GATEWAY_MODEL_BALANCED"),
+		ModelQuality:         os.Getenv("LOCAL_GATEWAY_MODEL_QUALITY"),
+		ActingUserClaim:      os.Getenv("LOCAL_GATEWAY_ACTING_USER_CLAIM"),
 		RunTimeoutSeconds:    envInt("LOCAL_GATEWAY_RUN_TIMEOUT_SEC", 60),
 		MaxRunTimeoutSeconds: envInt("LOCAL_GATEWAY_MAX_RUN_TIMEOUT_SEC", 300),
 		// Default on — local AI workflows become owned assets. Disable with =false.
@@ -155,6 +168,11 @@ func (c Config) Validate() error {
 	}
 	if c.DefaultImage == "" {
 		return fmt.Errorf("LOCAL_GATEWAY_DEFAULT_IMAGE must not be empty")
+	}
+	switch strings.TrimSpace(c.Profile) {
+	case "", "budget", "balanced", "quality":
+	default:
+		return fmt.Errorf("LOCAL_GATEWAY_PROFILE must be budget, balanced or quality")
 	}
 	return nil
 }

@@ -53,7 +53,7 @@ func buildMCPServer(srv *server, tasks *taskStore, appsEnabled bool) *mcpsdk.Ser
 }
 
 func registerVaultRunTools(sdk *mcpsdk.Server, srv *server, tasks *taskStore) {
-	for _, def := range toolDefinitions() {
+	for _, def := range listedToolDefinitions() {
 		def := def
 		schema, err := inputSchemaToAny(def.InputSchema)
 		if err != nil {
@@ -84,6 +84,12 @@ func dispatchTool(ctx context.Context, srv *server, tasks *taskStore, req *mcpsd
 	if name == "" {
 		return &mcpsdk.CallToolResult{
 			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "error: tool name is required"}},
+			IsError: true,
+		}, nil
+	}
+	if toolHidden(name) {
+		return &mcpsdk.CallToolResult{
+			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "error: tool is not listed; use search_tools and call_tool"}},
 			IsError: true,
 		}, nil
 	}

@@ -359,7 +359,7 @@ func buildHTTPEngine(srv *server, cfg httpConfig) *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{
 			"status":      "ok",
 			"version":     mcpServerVersion,
-			"tools_count": len(toolDefinitions()),
+			"tools_count": len(listedToolDefinitions()),
 		})
 	})
 
@@ -524,7 +524,7 @@ func buildHTTPEngine(srv *server, cfg httpConfig) *gin.Engine {
 			"supported_versions": supportedProtocolVersions(),
 			"transport":          "http",
 			"sdk":                "github.com/modelcontextprotocol/go-sdk",
-			"tools_count":        len(toolDefinitions()),
+			"tools_count":        len(listedToolDefinitions()),
 			"extensions":         []string{extTasks, extApps},
 		})
 	})

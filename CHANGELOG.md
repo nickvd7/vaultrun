@@ -8,6 +8,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- **Tool search stays closed.** `MCP_META_TOOLS=true` lists only `search_tools` and `call_tool`. The other tools stay callable through `call_tool`. Off by default, the full catalog is listed as before.
+- **Routing profiles.** The local gateway maps `budget`, `balanced` and `quality` to `LOCAL_GATEWAY_MODEL_BUDGET`, `LOCAL_GATEWAY_MODEL_BALANCED` and `LOCAL_GATEWAY_MODEL_QUALITY`.
+- **Acting user.** A verified `X-VaultRun-Acting-User` claim is stored in the signed audit metadata. A name in the request body is ignored. `vaultrun acting-user sign` issues a claim. Broker calls record `credential_brokered`.
 - **Regression cases.** `POST /api/v1/sessions/:id/export-case` and `vaultrun replay export` save a session's commands and steps. `POST /api/v1/policies/simulate` replays the current command policy over saved cases and reports what would change. The dashboard can save a session as a regression test and show that difference.
 - **Context hashes and hybrid evidence signatures.** Each run records the SHA-256 of its input and of the workspace listing at the start and the end. New evidence packs set `signature_algorithm` to `ed25519+ml-dsa-44` and carry both signatures. TLS listeners require TLS 1.3 and prefer `X25519MLKEM768`. Needs Go 1.27 and `EVIDENCE_MLDSA_KEY`.
 - **Approval queue.** A step the policy marks `approval_required` is stored as `pending_approval`. `GET /api/v1/approvals`, `POST /api/v1/approvals/:id/approve` and `/deny` record the person, the time and the reason. While a session waits, VaultRun snapshots the workspace and pauses the container. `POST /api/v1/sessions/:id/abort` stops running commands and the session. Evidence packs record `session.step_enforce` and the approvals.

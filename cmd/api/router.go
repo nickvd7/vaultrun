@@ -210,6 +210,7 @@ func newRouter(
 			}
 		}
 		mw = append(mw, authMW)
+		mw = append(mw, middleware.ActingUserClaim(cfg.Auth.ActingUserSecret))
 		if actorLimit > 0 {
 			if cfg.Redis.Addr != "" {
 				mw = append(mw, middleware.NewRedisActorRateLimit(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB, actorLimit))

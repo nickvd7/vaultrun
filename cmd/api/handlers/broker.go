@@ -93,7 +93,7 @@ func (bh *BrokerHandler) deny(c *gin.Context, sessionID uuid.UUID, kind, host, r
 }
 
 func (bh *BrokerHandler) done(c *gin.Context, sessionID uuid.UUID, kind, host string, extra models.JSONB) {
-	meta := models.JSONB{"kind": kind, "host": host}
+	meta := models.JSONB{"kind": kind, "host": host, "credential_brokered": true}
 	for k, v := range extra {
 		meta[k] = v
 	}

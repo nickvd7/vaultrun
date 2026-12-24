@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -56,6 +57,9 @@ func (c *vaultRunClient) do(ctx context.Context, method, path string, body any) 
 		return nil, err
 	}
 	req.Header.Set("X-Api-Key", c.keyFor(ctx))
+	if claim := strings.TrimSpace(os.Getenv("MCP_ACTING_USER_CLAIM")); claim != "" {
+		req.Header.Set("X-VaultRun-Acting-User", claim)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -281,6 +285,9 @@ func (c *vaultRunClient) UploadFile(ctx context.Context, sessionID, destPath, co
 		return nil, err
 	}
 	req.Header.Set("X-Api-Key", c.keyFor(ctx))
+	if claim := strings.TrimSpace(os.Getenv("MCP_ACTING_USER_CLAIM")); claim != "" {
+		req.Header.Set("X-VaultRun-Acting-User", claim)
+	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 
 	resp, err := c.httpClient.Do(req)

@@ -96,6 +96,24 @@ func (l *Logger) Log(ctx context.Context, e Event) {
 	if entry.Metadata == nil {
 		entry.Metadata = models.JSONB{}
 	}
+	// Only a verified claim reaches the signed metadata. A name the caller
+	// wrote into the event is replaced, so the agent cannot choose it.
+	if user := ActingUser(ctx); user != "" {
+		meta := models.JSONB{}
+		for k, v := range entry.Metadata {
+			meta[k] = v
+		}
+		meta["acting_user"] = user
+		entry.Metadata = meta
+	} else if _, ok := entry.Metadata["acting_user"]; ok {
+		meta := models.JSONB{}
+		for k, v := range entry.Metadata {
+			if k != "acting_user" {
+				meta[k] = v
+			}
+		}
+		entry.Metadata = meta
+	}
 
 	var err error
 	if l.Enabled() {

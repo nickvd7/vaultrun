@@ -17,9 +17,23 @@ import (
 
 // Client is the VaultRun API client.
 type Client struct {
-	baseURL    string
-	apiKey     string
-	httpClient *http.Client
+	baseURL         string
+	apiKey          string
+	actingUserClaim string
+	httpClient      *http.Client
+}
+
+// SetActingUserClaim sends a signed claim on later requests.
+// The API records the user only when the claim verifies.
+func (c *Client) SetActingUserClaim(claim string) {
+	c.actingUserClaim = claim
+}
+
+func (c *Client) setAuth(req *http.Request) {
+	req.Header.Set("X-API-Key", c.apiKey)
+	if c.actingUserClaim != "" {
+		req.Header.Set("X-VaultRun-Acting-User", c.actingUserClaim)
+	}
 }
 
 // New creates a new VaultRun client.
@@ -367,7 +381,7 @@ func (c *Client) UploadFile(ctx context.Context, sessionID, remotePath string, c
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-API-Key", c.apiKey)
+	c.setAuth(req)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 
 	resp, err := c.httpClient.Do(req)
@@ -401,7 +415,7 @@ func (c *Client) DownloadFile(ctx context.Context, sessionID, remotePath string)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-API-Key", c.apiKey)
+	c.setAuth(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -425,7 +439,7 @@ func (c *Client) ExportEvidence(ctx context.Context, sessionID string) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-API-Key", c.apiKey)
+	c.setAuth(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -450,7 +464,7 @@ func (c *Client) DownloadWorkspace(ctx context.Context, sessionID string) (io.Re
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-API-Key", c.apiKey)
+	c.setAuth(req)
 
 	// Use a client without timeout for potentially large archives.
 	noTimeoutClient := *c.httpClient
@@ -948,7 +962,7 @@ func (c *Client) Stream(ctx context.Context, sessionID string, opts RunOptions, 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-API-Key", c.apiKey)
+	c.setAuth(req)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 
@@ -1019,7 +1033,7 @@ func (c *Client) download(ctx context.Context, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-API-Key", c.apiKey)
+	c.setAuth(req)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -1047,7 +1061,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out interfac
 		return err
 	}
 
-	req.Header.Set("X-API-Key", c.apiKey)
+	c.setAuth(req)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -42,6 +41,7 @@ import (
 	"github.com/nickvd7/vaultrun/internal/siemexport"
 	"github.com/nickvd7/vaultrun/internal/supervise"
 	"github.com/nickvd7/vaultrun/internal/templates"
+	"github.com/nickvd7/vaultrun/internal/tlsconfig"
 	"github.com/nickvd7/vaultrun/internal/version"
 	"github.com/nickvd7/vaultrun/internal/warmpool"
 	"github.com/nickvd7/vaultrun/internal/workspace"
@@ -293,7 +293,13 @@ func main() {
 			slog.Error("EVIDENCE_SIGNING_KEY is not usable", "err", err)
 			os.Exit(1)
 		}
-		slog.Info("evidence packs enabled", "key_id", signer.KeyID())
+		pq, err := evidence.ParseMLDSAKey(cfg.Observability.EvidenceMLDSAKey)
+		if err != nil {
+			slog.Error("EVIDENCE_MLDSA_KEY is not usable; evidence signing needs the ML-DSA-44 key", "err", err)
+			os.Exit(1)
+		}
+		signer.SetMLDSA(pq)
+		slog.Info("evidence packs enabled", "key_id", signer.KeyID(), "pq_key_id", signer.PQKeyID())
 		if url := cfg.Observability.EvidenceTSAURL; url != "" {
 			if _, err := evidence.LoadCertPool(cfg.Observability.EvidenceTSACAFile); err != nil {
 				slog.Error("EVIDENCE_TSA_CA_FILE is not usable", "err", err)
@@ -570,8 +576,10 @@ func main() {
 				}
 			}()
 			srv.Addr = ":443"
-			tc := m.TLSConfig()
-			tc.MinVersion = tls.VersionTLS12
+			tc := tlsconfig.Server()
+			acme := m.TLSConfig()
+			tc.GetCertificate = acme.GetCertificate
+			tc.NextProtos = acme.NextProtos
 			srv.TLSConfig = tc
 			slog.Info("vaultrun api starting (ACME/Let's Encrypt)",
 				"domain", cfg.Server.ACMEDomain, "cache", cfg.Server.ACMECacheDir)
@@ -580,7 +588,7 @@ func main() {
 				os.Exit(1)
 			}
 		case cfg.TLSEnabled():
-			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+			srv.TLSConfig = tlsconfig.Server()
 			slog.Info("vaultrun api starting (TLS)", "addr", cfg.ServerAddr(),
 				"cert", cfg.Server.TLSCertFile)
 			if err := srv.ListenAndServeTLS(cfg.Server.TLSCertFile, cfg.Server.TLSKeyFile); err != nil && err != http.ErrServerClosed {

@@ -110,6 +110,9 @@ func newRouter(
 	if key := cfg.Observability.EvidenceSigningKey; key != "" {
 		// main.go already refused to start on an unusable key.
 		if signer, err := evidence.ParseSigningKey(key); err == nil {
+			if pq, err := evidence.ParseMLDSAKey(cfg.Observability.EvidenceMLDSAKey); err == nil {
+				signer.SetMLDSA(pq)
+			}
 			hub.SetEvidenceSigner(signer)
 		}
 		if url := cfg.Observability.EvidenceTSAURL; url != "" {

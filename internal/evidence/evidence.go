@@ -23,8 +23,15 @@ import (
 // PackSchema identifies the evidence pack format.
 const PackSchema = "vaultrun.evidence.pack.v1"
 
-// SignatureAlg is the only signature algorithm packs use.
+// SignatureAlg is the Ed25519 signature every pack carries. Packs signed
+// before hybrid signing use only this algorithm.
 const SignatureAlg = "ed25519"
+
+// PQSignatureAlg is the ML-DSA-44 signature added beside Ed25519.
+const PQSignatureAlg = "ml-dsa-44"
+
+// HybridSignatureAlg is written into the signed pack when both signatures are present.
+const HybridSignatureAlg = "ed25519+ml-dsa-44"
 
 // MaxOutputBytes caps the stdout/stderr text embedded per run. The SHA-256 in
 // the pack always covers the full stored output.
@@ -48,6 +55,10 @@ const (
 type Envelope struct {
 	Pack      []byte    `json:"pack"` // JSON-encoded Pack; base64 in the file
 	Signature Signature `json:"signature"`
+	// PQSignature is the ML-DSA-44 signature over the same Pack bytes.
+	// Absent on packs signed before hybrid signing. A pack whose signed
+	// signature_algorithm is hybrid is invalid without it.
+	PQSignature *Signature `json:"pq_signature,omitempty"`
 	// Timestamp is an optional RFC 3161 TimeStampToken (DER) over
 	// Signature.Value from an outside TSA; see timestamp.go.
 	Timestamp []byte `json:"timestamp,omitempty"`
@@ -67,17 +78,21 @@ type Signature struct {
 
 // Pack is the signed content.
 type Pack struct {
-	Schema     string      `json:"schema"`
-	ID         string      `json:"id"`
-	CreatedAt  time.Time   `json:"created_at"`
-	Issuer     Issuer      `json:"issuer"`
-	ExportedBy string      `json:"exported_by"`
-	Session    Session     `json:"session"`
-	Runs       []Run       `json:"runs"`
-	Files      []File      `json:"files"`
-	Steps      []Step      `json:"steps,omitempty"`
-	Approvals  []Approval  `json:"approvals,omitempty"`
-	Audit      AuditRecord `json:"audit"`
+	Schema string `json:"schema"`
+	ID     string `json:"id"`
+	// SignatureAlgorithm is inside the signed bytes, so removing the second
+	// signature and calling the pack Ed25519-only changes what was signed.
+	// Empty means a pack from before this field: Ed25519 only.
+	SignatureAlgorithm string      `json:"signature_algorithm,omitempty"`
+	CreatedAt          time.Time   `json:"created_at"`
+	Issuer             Issuer      `json:"issuer"`
+	ExportedBy         string      `json:"exported_by"`
+	Session            Session     `json:"session"`
+	Runs               []Run       `json:"runs"`
+	Files              []File      `json:"files"`
+	Steps              []Step      `json:"steps,omitempty"`
+	Approvals          []Approval  `json:"approvals,omitempty"`
+	Audit              AuditRecord `json:"audit"`
 	// Notes says what the pack leaves out (limits reached, no workspace).
 	Notes []string `json:"notes,omitempty"`
 }
@@ -110,22 +125,28 @@ type Session struct {
 
 // Run is one command executed in the session.
 type Run struct {
-	ID              string     `json:"id"`
-	Command         string     `json:"command"`
-	Args            []string   `json:"args"`
-	WorkingDir      string     `json:"working_dir,omitempty"`
-	Status          string     `json:"status"`
-	ExitCode        *int       `json:"exit_code,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	StartedAt       *time.Time `json:"started_at,omitempty"`
-	FinishedAt      *time.Time `json:"finished_at,omitempty"`
-	DurationMS      *int64     `json:"duration_ms,omitempty"`
-	Stdout          string     `json:"stdout"`
-	Stderr          string     `json:"stderr"`
-	StdoutSHA256    string     `json:"stdout_sha256"`
-	StderrSHA256    string     `json:"stderr_sha256"`
-	StdoutTruncated bool       `json:"stdout_truncated,omitempty"`
-	StderrTruncated bool       `json:"stderr_truncated,omitempty"`
+	ID           string     `json:"id"`
+	Command      string     `json:"command"`
+	Args         []string   `json:"args"`
+	WorkingDir   string     `json:"working_dir,omitempty"`
+	Status       string     `json:"status"`
+	ExitCode     *int       `json:"exit_code,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	StartedAt    *time.Time `json:"started_at,omitempty"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	DurationMS   *int64     `json:"duration_ms,omitempty"`
+	Stdout       string     `json:"stdout"`
+	Stderr       string     `json:"stderr"`
+	StdoutSHA256 string     `json:"stdout_sha256"`
+	StderrSHA256 string     `json:"stderr_sha256"`
+	// InputSHA256 hashes the command, arguments and working directory.
+	// FilesSHA256Start and FilesSHA256End hash the workspace listing before
+	// and after the command. Empty on runs recorded before these fields.
+	InputSHA256      string `json:"input_sha256,omitempty"`
+	FilesSHA256Start string `json:"files_sha256_start,omitempty"`
+	FilesSHA256End   string `json:"files_sha256_end,omitempty"`
+	StdoutTruncated  bool   `json:"stdout_truncated,omitempty"`
+	StderrTruncated  bool   `json:"stderr_truncated,omitempty"`
 }
 
 // Step is one declared business step and, when the effect ran, how it was spent.
@@ -194,6 +215,13 @@ type AuditEntry struct {
 
 // KeyID names a public key: the first 16 hex characters of its SHA-256.
 func KeyID(pub ed25519.PublicKey) string {
+	sum := sha256.Sum256(pub)
+	return hex.EncodeToString(sum[:8])
+}
+
+// PQKeyID names an ML-DSA public key the same way: the first 16 hex characters
+// of the SHA-256 of its encoded bytes.
+func PQKeyID(pub []byte) string {
 	sum := sha256.Sum256(pub)
 	return hex.EncodeToString(sum[:8])
 }

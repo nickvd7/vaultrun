@@ -36,7 +36,7 @@ Self-hosted secure runtime for AI agents. Agents execute code, query databases, 
 
 ## Conventions
 
-- Go 1.25; minimal focused diffs
+- Go 1.27; minimal focused diffs
 - API auth: `X-API-Key` header (`vr_...`)
 - MCP optional features use explicit env opt-in (`MCP_AWS_ENABLED`, `MCP_FLOWD_ENABLED`)
 - Marketing site: monospace dark theme; shared nav in `site/nav.css`

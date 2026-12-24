@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,8 +23,8 @@ func newEvidenceCmd() *cobra.Command {
 		Short: "Export and verify signed session evidence packs",
 		Long: `An evidence pack is a signed record of everything a session did: its
 sandbox configuration, every command with its output, the workspace files,
-the declared steps and the audit entries. It is signed with Ed25519, so anyone with the public key can
-check it offline, without access to the VaultRun server.`,
+the declared steps and the audit entries. New packs are signed with Ed25519
+and ML-DSA-44, so anyone with both public keys can check them offline.`,
 	}
 	cmd.AddCommand(newEvidenceExportCmd(), newEvidenceVerifyCmd(), newEvidenceTimestampCmd(), newEvidencePublicKeyCmd(), newEvidenceKeygenCmd())
 	return cmd
@@ -144,7 +145,8 @@ func parseDay(s string) (time.Time, error) {
 }
 
 func newEvidencePublicKeyCmd() *cobra.Command {
-	return &cobra.Command{
+	var pq bool
+	cmd := &cobra.Command{
 		Use:   "public-key",
 		Short: "Print the server's evidence verification key (PEM)",
 		Long: `Print the public key evidence packs are signed with. Give it to whoever
@@ -154,49 +156,70 @@ verifies packs; it is not secret. Save it, e.g.:
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var resp struct {
-				KeyID string `json:"key_id"`
-				PEM   string `json:"public_key_pem"`
+				KeyID   string `json:"key_id"`
+				PEM     string `json:"public_key_pem"`
+				PQKeyID string `json:"pq_key_id"`
+				PQPEM   string `json:"pq_public_key_pem"`
 			}
 			if err := newClient().get("/api/v1/evidence/public-key", &resp); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "key id %s\n", resp.KeyID)
+			if pq {
+				if resp.PQPEM == "" {
+					return errors.New("server has no ML-DSA public key")
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "ml-dsa key id %s\n", resp.PQKeyID)
+				fmt.Fprint(cmd.OutOrStdout(), resp.PQPEM)
+				return nil
+			}
 			fmt.Fprint(cmd.OutOrStdout(), resp.PEM)
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&pq, "pq", false, "print the ML-DSA-44 public key instead of the Ed25519 key")
+	return cmd
 }
 
 func newEvidenceKeygenCmd() *cobra.Command {
-	var pubOut string
+	var pubOut, pqOut string
 	cmd := &cobra.Command{
 		Use:   "keygen",
-		Short: "Generate an evidence signing key (offline)",
-		Long: `Generate an Ed25519 key pair. The private key is printed as the
-EVIDENCE_SIGNING_KEY value for the API's .env; the public key is written to a
-PEM file for verifiers. ` + "`make up`" + ` generates a key when none is set, so this is
-for installations that manage the key themselves.`,
+		Short: "Generate evidence signing keys (offline)",
+		Long: `Generate an Ed25519 key pair and an ML-DSA-44 key pair. The private keys
+are printed as EVIDENCE_SIGNING_KEY and EVIDENCE_MLDSA_KEY; the public keys are
+written for verifiers. ` + "`make up`" + ` generates both when none are set.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			seed, pub, err := evidence.GenerateKey()
 			if err != nil {
 				return err
 			}
+			pqSeed, pqPub, err := evidence.GenerateMLDSAKey()
+			if err != nil {
+				return err
+			}
 			if err := os.WriteFile(pubOut, pub, 0o644); err != nil {
 				return err
 			}
+			if err := os.WriteFile(pqOut, pqPub, 0o644); err != nil {
+				return err
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "EVIDENCE_SIGNING_KEY=%s\n", seed)
-			fmt.Fprintf(cmd.ErrOrStderr(), "Public key written to %s. Keep EVIDENCE_SIGNING_KEY secret.\n", pubOut)
+			fmt.Fprintf(cmd.OutOrStdout(), "EVIDENCE_MLDSA_KEY=%s\n", pqSeed)
+			fmt.Fprintf(cmd.ErrOrStderr(), "Public keys written to %s and %s. Keep the private keys secret.\n", pubOut, pqOut)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&pubOut, "public-key-out", "vaultrun-evidence.pub", "where to write the public key")
+	cmd.Flags().StringVar(&pubOut, "public-key-out", "vaultrun-evidence.pub", "where to write the Ed25519 public key")
+	cmd.Flags().StringVar(&pqOut, "pq-public-key-out", "vaultrun-evidence-mldsa.pub", "where to write the ML-DSA-44 public key")
 	return cmd
 }
 
 func newEvidenceVerifyCmd() *cobra.Command {
 	var (
 		keyFile string
+		pqFile  string
 		tsaCA   string
 		asJSON  bool
 		strict  bool
@@ -225,6 +248,17 @@ a pack, and also 1 for warnings when --strict is set.`,
 			if err != nil {
 				return err
 			}
+			var pqPub *mldsa.PublicKey
+			if pqFile != "" {
+				pqPEM, err := os.ReadFile(pqFile)
+				if err != nil {
+					return err
+				}
+				pqPub, err = evidence.ParsePQPublicKeyPEM(pqPEM)
+				if err != nil {
+					return err
+				}
+			}
 			data, err := os.ReadFile(args[0])
 			if err != nil {
 				return err
@@ -233,7 +267,7 @@ a pack, and also 1 for warnings when --strict is set.`,
 			if err != nil {
 				return err
 			}
-			pack, err := env.Verify(pub)
+			pack, err := env.VerifyHybrid(pub, pqPub)
 			if err != nil {
 				return fmt.Errorf("NOT VALID: %w", err)
 			}
@@ -262,7 +296,8 @@ a pack, and also 1 for warnings when --strict is set.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&keyFile, "key", "", "public key PEM file")
+	cmd.Flags().StringVar(&keyFile, "key", "", "Ed25519 public key PEM file")
+	cmd.Flags().StringVar(&pqFile, "pq-key", "", "ML-DSA-44 public key PEM file, required for a hybrid pack")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the verified pack as JSON instead of a summary")
 	cmd.Flags().BoolVar(&strict, "strict", false, "fail when the pack has warnings")
 	cmd.Flags().StringVar(&tsaCA, "tsa-ca", "", "PEM roots the pack's timestamp authority must chain to (default: system roots)")
@@ -270,7 +305,11 @@ a pack, and also 1 for warnings when --strict is set.`,
 }
 
 func printPackSummary(w io.Writer, p *evidence.Pack, keyID string, stamp *evidence.TimestampInfo, findings []evidence.Finding) {
-	fmt.Fprintf(w, "VALID signature (ed25519, key %s)\n", keyID)
+	alg := p.SignatureAlgorithm
+	if alg == "" {
+		alg = evidence.SignatureAlg
+	}
+	fmt.Fprintf(w, "VALID signature (%s, key %s)\n", alg, keyID)
 	if stamp != nil {
 		fmt.Fprintf(w, "Timestamp %s by %s (RFC 3161, serial %s)\n", stamp.Time.Format("2006-01-02 15:04:05 MST"), stamp.TSA, stamp.Serial)
 	}

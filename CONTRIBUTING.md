@@ -11,7 +11,7 @@ cp .env.example .env     # set MASTER_API_KEY
 make up                  # API + Postgres + Redis + dashboard
 ```
 
-Prerequisites: Docker, Docker Compose, Go 1.25+.
+Prerequisites: Docker, Docker Compose, Go 1.27+.
 
 ## Before you open a PR
 

@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/nickvd7/vaultrun/actions/workflows/ci.yml/badge.svg)](https://github.com/nickvd7/vaultrun/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/vaultrun-sdk.svg)](https://pypi.org/project/vaultrun-sdk/)
-![Go version](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)
+![Go version](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-no%20SaaS%2C%20no%20telemetry-success)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/nickvd7/vaultrun/pulls)
@@ -51,7 +51,7 @@ Error: NOT VALID: evidence signature does not match
 
 ## Quickstart
 
-**Prerequisites:** Docker, Docker Compose, `curl` and `jq` (Go 1.25+ only if you build outside Docker)
+**Prerequisites:** Docker, Docker Compose, `curl` and `jq` (Go 1.27+ only if you build outside Docker)
 
 ```bash
 git clone https://github.com/nickvd7/vaultrun

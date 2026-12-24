@@ -25,7 +25,7 @@ This is an additive sidecar (`cmd/local`). It does **not** host models, replace 
 
 1. VaultRun API running (`make up && make bootstrap-key`)
 2. A local OpenAI-compatible inference server (e.g. `ollama serve`)
-3. Go 1.25+ to build the gateway
+3. Go 1.27+ to build the gateway
 
 ## Quickstart
 

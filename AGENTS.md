@@ -22,7 +22,7 @@ Dashboard: http://localhost:3000 · API: http://localhost:8080
 
 ## Conventions
 
-- Go 1.25, Gin API, Next.js dashboard (Tailwind)
+- Go 1.27, Gin API, Next.js dashboard (Tailwind)
 - Minimize diff scope; match existing patterns
 - Never commit secrets (`.env`, API keys)
 - Enterprise SSO lives in a separate commercial overlay — see [docs/sso-setup.md](docs/sso-setup.md)

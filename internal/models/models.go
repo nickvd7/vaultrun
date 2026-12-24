@@ -218,22 +218,25 @@ type Session struct {
 }
 
 type Run struct {
-	ID             uuid.UUID   `db:"id"              json:"id"`
-	SessionID      uuid.UUID   `db:"session_id"      json:"session_id"`
-	Command        string      `db:"command"         json:"command"`
-	Args           StringArray `db:"args"            json:"args"`
-	Env            JSONB       `db:"env"             json:"-"` // may contain secrets — never expose to callers
-	WorkingDir     string      `db:"working_dir"     json:"working_dir"`
-	Status         string      `db:"status"          json:"status"`
-	ExitCode       *int        `db:"exit_code"       json:"exit_code,omitempty"`
-	Stdout         *string     `db:"stdout"          json:"stdout,omitempty"`
-	Stderr         *string     `db:"stderr"          json:"stderr,omitempty"`
-	DurationMS     *int64      `db:"duration_ms"     json:"duration_ms,omitempty"`
-	TimeoutSeconds int         `db:"timeout_seconds" json:"timeout_seconds"`
-	CreatedAt      time.Time   `db:"created_at"      json:"created_at"`
-	UpdatedAt      time.Time   `db:"updated_at"      json:"updated_at"`
-	StartedAt      *time.Time  `db:"started_at"       json:"started_at,omitempty"`
-	FinishedAt     *time.Time  `db:"finished_at"      json:"finished_at,omitempty"`
+	ID               uuid.UUID   `db:"id"              json:"id"`
+	SessionID        uuid.UUID   `db:"session_id"      json:"session_id"`
+	Command          string      `db:"command"         json:"command"`
+	Args             StringArray `db:"args"            json:"args"`
+	Env              JSONB       `db:"env"             json:"-"` // may contain secrets — never expose to callers
+	WorkingDir       string      `db:"working_dir"     json:"working_dir"`
+	Status           string      `db:"status"          json:"status"`
+	ExitCode         *int        `db:"exit_code"       json:"exit_code,omitempty"`
+	Stdout           *string     `db:"stdout"          json:"stdout,omitempty"`
+	Stderr           *string     `db:"stderr"          json:"stderr,omitempty"`
+	DurationMS       *int64      `db:"duration_ms"     json:"duration_ms,omitempty"`
+	TimeoutSeconds   int         `db:"timeout_seconds" json:"timeout_seconds"`
+	CreatedAt        time.Time   `db:"created_at"      json:"created_at"`
+	UpdatedAt        time.Time   `db:"updated_at"      json:"updated_at"`
+	StartedAt        *time.Time  `db:"started_at"       json:"started_at,omitempty"`
+	FinishedAt       *time.Time  `db:"finished_at"      json:"finished_at,omitempty"`
+	InputSHA256      *string     `db:"input_sha256"        json:"input_sha256,omitempty"`
+	FilesSHA256Start *string     `db:"files_sha256_start"  json:"files_sha256_start,omitempty"`
+	FilesSHA256End   *string     `db:"files_sha256_end"    json:"files_sha256_end,omitempty"`
 	// CallbackURL is stored but never returned in API responses (may contain secrets).
 	CallbackURL *string `db:"callback_url"     json:"-"`
 	// Session Replay (migration 011). Linked when a checkpoint was recorded for

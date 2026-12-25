@@ -1,4 +1,4 @@
-/* Shared sticky nav for vaultrun.dev (matches homepage redesign) */
+/* Shared sticky nav for satellite pages (homepage uses home.css) */
 :root {
   --nav-bg: #000;
   --nav-fg: #f2f2f2;
@@ -7,7 +7,12 @@
   --nav-line2: #333;
   --nav-panel: #0a0a0a;
   --nav-bg2: #0d0d0d;
-  --nav-mono: ui-monospace,SFMono-Regular,"SF Mono",Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
+  --nav-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --nav-r: 6px;
+}
+
+html {
+  scroll-padding-top: 72px;
 }
 
 .site-nav {
@@ -21,12 +26,12 @@
 }
 
 .site-nav .nav-inner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   max-width: 1120px;
   margin: 0 auto;
   padding: 0 max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right));
-  display: flex;
-  align-items: center;
-  gap: 20px;
   height: 60px;
   position: relative;
 }
@@ -64,26 +69,91 @@
   margin-left: auto;
 }
 
-.site-nav .nav-links a {
+.site-nav .nav-links > a,
+.site-nav .nav-dd-btn {
+  display: inline-flex;
+  align-items: center;
   padding: 8px 12px;
-  border-radius: 6px;
+  min-height: 40px;
+  border-radius: var(--nav-r);
   color: var(--nav-muted);
   text-decoration: none;
   font: 500 14px/1 var(--nav-mono);
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
-.site-nav .nav-links a:hover,
-.site-nav .nav-links a[aria-current="page"] {
+.site-nav .nav-links > a:hover,
+.site-nav .nav-dd-btn:hover,
+.site-nav .nav-dd.open > .nav-dd-btn,
+.site-nav .nav-links > a[aria-current="page"] {
   color: var(--nav-fg);
   background: var(--nav-bg2);
+}
+
+.site-nav .nav-dd {
+  position: relative;
+}
+
+.site-nav .nav-dd-btn::after {
+  content: " ▾";
+  font-size: 11px;
+}
+
+.site-nav .nav-dd-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -8px;
+  min-width: min(280px, calc(100vw - 32px));
+  background: var(--nav-panel);
+  border: 1px solid var(--nav-line2);
+  border-radius: var(--nav-r);
+  padding: 8px;
+  display: none;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+.site-nav .nav-dd.open .nav-dd-menu {
+  display: block;
+}
+
+.site-nav .nav-dd-menu a {
+  display: block;
+  padding: 10px 12px;
+  border-radius: var(--nav-r);
+  text-decoration: none;
+  color: var(--nav-muted);
+  font: 500 14px/1.35 var(--nav-mono);
+}
+
+.site-nav .nav-dd-menu a:hover {
+  color: var(--nav-fg);
+  background: var(--nav-bg2);
+}
+
+.site-nav .nav-dd-menu b {
+  display: block;
+  font-weight: 600;
+  color: var(--nav-fg);
+  margin-bottom: 2px;
+}
+
+.site-nav .nav-dd-menu span {
+  display: block;
+  font-size: 12px;
+  color: var(--nav-muted);
+  font-weight: 400;
+  line-height: 1.4;
 }
 
 .site-nav .nav-gh {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-left: 8px;
+  gap: 6px;
+  margin-left: 4px;
   padding: 8px 12px;
+  min-height: 40px;
   border: 1px solid var(--nav-line2);
   border-radius: 8px;
   text-decoration: none;
@@ -94,6 +164,10 @@
 
 .site-nav .nav-gh:hover {
   border-color: var(--nav-fg);
+}
+
+.site-nav .nav-gh svg {
+  flex: none;
 }
 
 .site-nav .nav-toggle {
@@ -107,7 +181,6 @@
   height: 44px;
   cursor: pointer;
   font-size: 18px;
-  font-family: inherit;
   flex: none;
 }
 
@@ -128,18 +201,36 @@
     right: 0;
     flex-direction: column;
     align-items: stretch;
+    margin-left: 0;
     background: var(--nav-bg);
     border-bottom: 1px solid var(--nav-line);
-    padding: 8px 16px 16px;
+    padding: 8px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     gap: 2px;
+    max-height: min(70vh, calc(100dvh - 60px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .site-nav.nav-open .nav-links {
     display: flex;
   }
 
-  .site-nav .nav-links a {
-    padding: 12px 8px;
+  .site-nav .nav-links > a,
+  .site-nav .nav-dd-btn {
+    padding: 14px 8px;
+    text-align: left;
+    width: 100%;
+    min-height: 48px;
+    justify-content: flex-start;
+  }
+
+  .site-nav .nav-dd-menu {
+    position: static;
+    box-shadow: none;
+    border: 0;
+    padding: 0 0 0 8px;
+    min-width: 0;
+    background: transparent;
   }
 
   .site-nav .nav-gh {
@@ -151,7 +242,12 @@
     display: block;
     position: fixed;
     inset: 60px 0 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: rgba(0, 0, 0, 0.45);
     z-index: -1;
+  }
+
+  body.nav-lock {
+    overflow: hidden;
+    touch-action: none;
   }
 }

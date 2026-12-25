@@ -323,18 +323,41 @@ const (
 	OrgRoleViewer   = "viewer"   // read-only: list/get sessions, runs, files, audit
 	OrgRoleExecutor = "executor" // viewer + create sessions, run commands, upload/delete files
 	OrgRoleAdmin    = "admin"    // executor + delete sessions, manage org members
+	// OrgRoleAuditor is a dedicated read-only compliance role outside the
+	// mutating hierarchy. It satisfies viewer-level reads (audit logs,
+	// evidence, sessions, approvals) but never executor/admin mutations.
+	OrgRoleAuditor = "auditor"
 )
 
-// roleRank maps each role to a numeric precedence for ≥ comparisons.
+// roleRank maps each linear role to a numeric precedence for ≥ comparisons.
+// Auditor is intentionally absent: it is a sideline role (see RoleAtLeast).
 var roleRank = map[string]int{
 	OrgRoleViewer:   1,
 	OrgRoleExecutor: 2,
 	OrgRoleAdmin:    3,
 }
 
+// ValidOrgRole reports whether role is an assignable org membership role.
+func ValidOrgRole(role string) bool {
+	switch role {
+	case OrgRoleViewer, OrgRoleExecutor, OrgRoleAdmin, OrgRoleAuditor:
+		return true
+	default:
+		return false
+	}
+}
+
 // RoleAtLeast returns true when have is at least as permissive as need.
-// Unknown role names map to 0 and always return false.
+// Auditor is a read-only sideline: it satisfies viewer and auditor gates, and
+// only admin (plus auditor itself) satisfies an auditor gate. Unknown role
+// names map to 0; an unknown "have" never satisfies a ranked "need".
 func RoleAtLeast(have, need string) bool {
+	if have == OrgRoleAuditor {
+		return need == OrgRoleAuditor || need == OrgRoleViewer
+	}
+	if need == OrgRoleAuditor {
+		return have == OrgRoleAdmin || have == OrgRoleAuditor
+	}
 	return roleRank[have] >= roleRank[need]
 }
 

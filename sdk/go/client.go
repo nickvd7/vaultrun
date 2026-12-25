@@ -773,7 +773,7 @@ type Organization struct {
 type OrgMember struct {
 	OrgID     string    `json:"org_id"`
 	Principal string    `json:"principal"`
-	Role      string    `json:"role"` // "viewer" | "executor" | "admin"
+	Role      string    `json:"role"` // "viewer" | "executor" | "admin" | "auditor"
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -817,7 +817,7 @@ func (c *Client) DeleteOrg(ctx context.Context, orgID string) error {
 }
 
 // AddOrgMember adds (or updates) a member in an org. Role must be one of
-// "viewer", "executor", or "admin". Requires master key or org admin.
+// "viewer", "executor", "admin", or "auditor". Requires master key or org admin.
 func (c *Client) AddOrgMember(ctx context.Context, orgID, principal, role string) (*OrgMember, error) {
 	body := map[string]string{"principal": principal, "role": role}
 	var m OrgMember

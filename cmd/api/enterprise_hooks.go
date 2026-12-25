@@ -11,7 +11,7 @@ import (
 // The zero value — used by core-only builds, or by enterprise builds where
 // no enterprise feature is configured — disables all hooks.
 //
-// Enterprise features (SSO: OIDC + SAML) live in the separate
+// Enterprise features (SSO: OIDC + SAML, IP allowlist) live in the separate
 // vaultrun-enterprise repository and are compiled in as an overlay with:
 // go build -tags enterprise. Commercial licensing: mail@030.dev
 type enterpriseHooks struct {
@@ -19,6 +19,11 @@ type enterpriseHooks struct {
 	// SAML metadata/login/ACS, session me/logout). Nil when SSO is not
 	// configured or not compiled in.
 	registerAuthRoutes func(r *gin.Engine)
+
+	// configureEngine runs once after gin.New() and before default middleware.
+	// The enterprise overlay uses it for trusted-proxy CIDRs and the optional
+	// IP allowlist. When nil, the router keeps SetTrustedProxies(nil).
+	configureEngine func(r *gin.Engine)
 
 	// stepHook decides whether a declared business step may happen
 	// (POST /sessions/:id/steps). An overlay may set it; otherwise main fills

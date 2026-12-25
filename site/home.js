@@ -55,7 +55,11 @@
     fetch("https://api.github.com/repos/nickvd7/vaultrun")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d && typeof d.stargazers_count === "number") {
+        if (
+          d &&
+          typeof d.stargazers_count === "number" &&
+          d.stargazers_count >= 10
+        ) {
           starsEl.textContent = "★ " + d.stargazers_count.toLocaleString("en");
         }
       })

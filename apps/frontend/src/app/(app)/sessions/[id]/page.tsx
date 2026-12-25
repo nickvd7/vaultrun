@@ -308,8 +308,25 @@ export default function SessionDetailPage() {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const step = steps.find((s) => s.id === selectedStepId);
+    if (stepEnforceActive && !step) {
+      toast.error("Step enforcement is on — select an unused allowed step before uploading.");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
     try {
-      const uploaded = await api.files.upload(id, file.name, file);
+      const uploaded = await api.files.upload(
+        id,
+        file.name,
+        file,
+        step
+          ? {
+              step_id: step.id,
+              case_id: step.case_id,
+              step_args: (step.args as Record<string, unknown>) || undefined,
+            }
+          : undefined
+      );
       setFiles((prev) => {
         const idx = prev.findIndex((f) => f.path === uploaded.path);
         if (idx >= 0) {
@@ -319,6 +336,7 @@ export default function SessionDetailPage() {
         }
         return [...prev, uploaded];
       });
+      loadSteps();
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     }
@@ -689,8 +707,8 @@ export default function SessionDetailPage() {
         </div>
         {stepEnforceActive && (
           <Notice title="Step enforcement is on">
-            Select an unused allowed step below (or declare one in the Steps tab). Runs without a{" "}
-            <code className="font-mono">step_id</code> are rejected.
+            Select an unused allowed step below (or declare one in the Steps tab). Runs and file
+            uploads without a <code className="font-mono">step_id</code> are rejected.
           </Notice>
         )}
         {stepEnforceActive && (
@@ -843,6 +861,10 @@ export default function SessionDetailPage() {
             files={files}
             fileRef={fileRef}
             handleUpload={handleUpload}
+            stepEnforceActive={stepEnforceActive}
+            unusedAllowedSteps={unusedAllowedSteps}
+            selectedStepId={selectedStepId}
+            onSelectStep={setSelectedStepId}
           />
         )}
         {tab === "checkpoints" && (
@@ -1055,11 +1077,19 @@ function FilesTab({
   files,
   fileRef,
   handleUpload,
+  stepEnforceActive,
+  unusedAllowedSteps,
+  selectedStepId,
+  onSelectStep,
 }: {
   sessionId: string;
   files: File[];
   fileRef: React.RefObject<HTMLInputElement | null>;
   handleUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  stepEnforceActive: boolean;
+  unusedAllowedSteps: StepRecord[];
+  selectedStepId: string;
+  onSelectStep: (id: string) => void;
 }) {
   const handleDownload = async (path: string) => {
     const resp = await api.files.download(sessionId, path.replace(/^\//, ""));
@@ -1074,6 +1104,33 @@ function FilesTab({
 
   return (
     <div className="space-y-4">
+      {stepEnforceActive && (
+        <Notice title="Step enforcement is on">
+          Select an unused allowed step before uploading. File writes without a{" "}
+          <code className="font-mono">step_id</code> are rejected.
+        </Notice>
+      )}
+      {stepEnforceActive && (
+        <div>
+          <label htmlFor="upload-step" className="block text-xs text-slate-300 mb-1">
+            Step for this upload
+          </label>
+          <select
+            id="upload-step"
+            value={selectedStepId}
+            onChange={(e) => onSelectStep(e.target.value)}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
+          >
+            <option value="">Select a step…</option>
+            {unusedAllowedSteps.map((s) => (
+              <option key={s.id} value={s.id}>
+                #{s.seq} {s.activity}
+                {s.case_id ? ` (${s.case_id})` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="flex justify-end">
         <label className="flex items-center gap-1.5 px-3 py-2 text-sm text-slate-300 border border-slate-700 rounded cursor-pointer hover:bg-slate-800">
           <Upload className="w-3.5 h-3.5" /> Upload File

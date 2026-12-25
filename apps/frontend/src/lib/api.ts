@@ -330,10 +330,20 @@ export const api = {
         (r) => r.files ?? []
       ),
 
-    upload: async (sessionId: string, path: string, file: globalThis.File) => {
+    upload: async (
+      sessionId: string,
+      path: string,
+      file: globalThis.File,
+      step?: { step_id: string; case_id?: string; step_args?: Record<string, unknown> }
+    ) => {
       const form = new FormData();
       form.append("file", file);
       form.append("path", path);
+      if (step?.step_id) {
+        form.append("step_id", step.step_id);
+        if (step.case_id) form.append("case_id", step.case_id);
+        if (step.step_args) form.append("step_args", JSON.stringify(step.step_args));
+      }
 
       const resp = await fetch(`${API_BASE}/api/v1/sessions/${sessionId}/files`, {
         method: "POST",

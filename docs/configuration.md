@@ -363,7 +363,7 @@ See [SSO setup: who may sign in](sso-setup.md#who-may-sign-in-and-with-what-acce
 | `SSO_ALLOWED_DOMAINS` | *(any)* | Comma-separated e-mail domains that may sign in |
 | `SSO_ALLOWED_GROUPS` | *(any)* | Comma-separated IdP groups; the user must be in at least one |
 | `SSO_GROUPS_CLAIM` | `groups` | OIDC claim listing the user's groups |
-| `SSO_ROLE_MAPPING` | | `group=org-slug:role,…` (viewer, executor, admin); synced at every sign-in for the orgs it names |
+| `SSO_ROLE_MAPPING` | | `group=org-slug:role,…` (viewer, executor, admin, auditor); synced at every sign-in for the orgs it names |
 | `SSO_ALLOWED_SECRETS` | *(none)* | Secrets SSO users may inject into runs; `*` = all |
 | `SSO_ALLOW_UNVERIFIED_EMAIL` | `false` | Accept `email_verified=false` from an OIDC IdP |
 | `SSO_JWKS_MAX_STALE_HOURS` | `24` | How long a previously fetched OIDC signing-key set may be used when the IdP cannot be reached. `0` refuses sign-in until a fresh set arrives |

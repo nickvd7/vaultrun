@@ -301,7 +301,7 @@ Every sign-in goes through a policy, set with these variables:
 | `SSO_ALLOWED_DOMAINS` | *(any)* | Comma-separated e-mail domains that may sign in, e.g. `example.com`. |
 | `SSO_ALLOWED_GROUPS` | *(any)* | Comma-separated IdP groups; the user must be in at least one. |
 | `SSO_GROUPS_CLAIM` | `groups` | OIDC claim that lists the groups (SAML: `groups`, `memberOf` or the Microsoft/AD FS group claims). |
-| `SSO_ROLE_MAPPING` | *(none)* | `group=org-slug:role,…` with role `viewer`, `executor` or `admin`. |
+| `SSO_ROLE_MAPPING` | *(none)* | `group=org-slug:role,…` with role `viewer`, `executor`, `admin` or `auditor` (read-only compliance sideline). |
 | `SSO_ALLOWED_SECRETS` | *(none)* | Secrets SSO users may inject into runs; `*` allows all. |
 | `SSO_ALLOW_UNVERIFIED_EMAIL` | `false` | Accept an OIDC IdP that says `email_verified=false`. |
 | `SSO_POST_LOGIN_URL` | `/dashboard` | Where the browser lands after signing in. |

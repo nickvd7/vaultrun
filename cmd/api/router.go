@@ -57,16 +57,19 @@ func newRouter(
 	ent enterpriseHooks, // zero value when enterprise features are absent
 ) *gin.Engine {
 	r := gin.New()
+	// Trusted proxies and optional enterprise global middleware (IP allowlist)
+	// run before Recovery so a blocked client never hits later handlers. When
+	// the enterprise overlay is absent, ignore X-Forwarded-For entirely.
+	if ent.configureEngine != nil {
+		ent.configureEngine(r)
+	} else {
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(gin.Recovery())
 	r.Use(gin.Logger())
 	r.Use(middleware.ServerErrorLog())
 	r.Use(metrics.HTTPMiddleware())
 	r.Use(middleware.BodyLimit(cfg.Workspace.MaxFileMB<<20 + 1<<20))
-
-	// Do not trust X-Forwarded-For from arbitrary proxies; prevents rate-limit
-	// bypass via IP spoofing. Operators behind a known proxy should configure
-	// its CIDR here instead of nil.
-	_ = r.SetTrustedProxies(nil)
 
 	r.MaxMultipartMemory = cfg.Workspace.MaxFileMB * 1024 * 1024
 

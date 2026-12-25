@@ -232,8 +232,8 @@ func (oh *OrgHandler) AddMember(c *gin.Context) {
 	if role == "" {
 		role = models.OrgRoleExecutor
 	}
-	if role != models.OrgRoleViewer && role != models.OrgRoleExecutor && role != models.OrgRoleAdmin {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "role must be viewer, executor, or admin"})
+	if !models.ValidOrgRole(role) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "role must be viewer, executor, admin, or auditor"})
 		return
 	}
 

@@ -843,6 +843,24 @@ func seedSession(t *testing.T, db *sqlx.DB, actor string) {
 	}
 }
 
+// TestSessionCreateRejectsUnknownFields verifies unknown JSON keys are rejected.
+func TestSessionCreateRejectsUnknownFields(t *testing.T) {
+	truncateAll(t)
+	r := newSessionQuotaRouter(t, testDB, 0)
+
+	w := rec(r, "POST", "/api/v1/sessions", `{"mode":"steps"}`, masterHdr())
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for unknown field, got %d: %s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "unknown field") && !strings.Contains(body, "mode") {
+		t.Fatalf("expected unknown-field error, got: %s", body)
+	}
+	if !strings.Contains(body, "steps_only") {
+		t.Fatalf("expected steps_only hint, got: %s", body)
+	}
+}
+
 // TestSessionQuotaEnforced verifies that a non-master actor cannot exceed
 // MAX_SESSIONS_PER_ACTOR concurrent sessions.
 func TestSessionQuotaEnforced(t *testing.T) {

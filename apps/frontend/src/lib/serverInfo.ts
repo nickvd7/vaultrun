@@ -21,8 +21,10 @@ export function useServerInfo(): ServerInfo | null {
   return info;
 }
 
-/** Human name of the sandbox isolation, e.g. "gVisor (runsc)". */
+/** Human name of the sandbox isolation, e.g. "gVisor (runsc)" or "runc (standard)". */
 export function isolationLabel(info: ServerInfo): string {
-  if (info.sandbox.gvisor) return `gVisor (${info.sandbox.runtime})`;
-  return info.sandbox.runtime ? info.sandbox.runtime : "Docker default (runc)";
+  if (info.sandbox.gvisor) return `gVisor (${info.sandbox.runtime || "runsc"})`;
+  const runtime = info.sandbox.runtime || "runc";
+  if (runtime === "runc" || runtime === "") return "runc (standard)";
+  return runtime;
 }

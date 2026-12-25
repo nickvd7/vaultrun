@@ -65,9 +65,10 @@ func TestStepsOnlySession(t *testing.T) {
 	b := call("POST", "/keys", testMasterKey, `{"name":"agent-b"}`, http.StatusCreated)
 	outsider := call("POST", "/keys", testMasterKey, `{"name":"outsider"}`, http.StatusCreated)
 	org := call("POST", "/orgs", testMasterKey, `{"name":"claims"}`, http.StatusCreated)["id"].(string)
-	for _, k := range []map[string]any{a, b} {
-		call("POST", "/orgs/"+org+"/members", testMasterKey, `{"principal":"`+k["id"].(string)+`"}`, http.StatusCreated)
-	}
+	// Default membership is executor. Session delete requires org admin, and
+	// creators are no longer exempt from that role on org-scoped sessions.
+	call("POST", "/orgs/"+org+"/members", testMasterKey, `{"principal":"`+a["id"].(string)+`","role":"admin"}`, http.StatusCreated)
+	call("POST", "/orgs/"+org+"/members", testMasterKey, `{"principal":"`+b["id"].(string)+`"}`, http.StatusCreated)
 	keyA, keyB, keyO := a["key"].(string), b["key"].(string), outsider["key"].(string)
 
 	for _, extra := range []string{`"image":"alpine"`, `"network_enabled":true`, `"timeout_seconds":60`, `"memory_limit_mb":64`,

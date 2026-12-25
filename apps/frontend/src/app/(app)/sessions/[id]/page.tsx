@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Play, Zap, FileCheck, Upload, FileText, ScrollText, Trash2, Square, Tag, Plus, X, Check, History, RotateCcw, GitFork } from "lucide-react";
+import { ArrowLeft, Play, FileCheck, Upload, FileText, ScrollText, Trash2, Square, Tag, Plus, X, Check, History, RotateCcw, GitFork, ListChecks } from "lucide-react";
 import Link from "next/link";
 import { api, authHeaders, ApiError } from "@/lib/api";
 import { splitCommandLine, formatArgs, defaultCommandFor, formatCommand } from "@/lib/shellwords";
@@ -15,14 +15,21 @@ import { formatBytes, formatDuration, formatDate } from "@/lib/utils";
 import { MetadataInline, SigCell, actorLabel } from "@/components/audit/shared";
 import { useApiKey } from "@/components/ApiKeyGate";
 import { useServerInfo, isolationLabel } from "@/lib/serverInfo";
-import type { Session, Run, File, Checkpoint, AuditLog } from "@/types";
+import type { Session, Run, File, Checkpoint, AuditLog, StepRecord } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
-type Tab = "runs" | "files" | "checkpoints" | "audit";
+type Tab = "steps" | "runs" | "files" | "checkpoints" | "audit";
+type RunMode = "sync" | "stream" | "async";
 
 // Real capitalised text: CSS text-transform changes how the tab looks, not what a screen reader announces.
-const TAB_LABELS: Record<Tab, string> = { runs: "Runs", files: "Files", checkpoints: "Checkpoints", audit: "Audit" };
+const TAB_LABELS: Record<Tab, string> = {
+  steps: "Steps",
+  runs: "Runs",
+  files: "Files",
+  checkpoints: "Checkpoints",
+  audit: "Audit",
+};
 
 export default function SessionDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -40,8 +47,11 @@ export default function SessionDetailPage() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
+  const [steps, setSteps] = useState<StepRecord[]>([]);
   const [tab, setTab] = useState<Tab>("runs");
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
+  const [selectedStepId, setSelectedStepId] = useState("");
+  const [runMode, setRunMode] = useState<RunMode>("sync");
 
   // Run form
   const [cmd, setCmd] = useState("");
@@ -107,6 +117,10 @@ export default function SessionDetailPage() {
     api.files.list(id).then(setFiles).catch(console.error);
   }, [id]);
 
+  const loadSteps = useCallback(() => {
+    api.steps.list(id).then(setSteps).catch(() => setSteps([]));
+  }, [id]);
+
   useEffect(() => {
     loadSession();
   }, [id, loadSession]);
@@ -118,7 +132,9 @@ export default function SessionDetailPage() {
     loadRuns();
     loadCheckpoints();
     loadFiles();
-  }, [id, loadState, session?.id, loadRuns, loadCheckpoints, loadFiles]);
+    loadSteps();
+    if (session.steps_only) setTab("steps");
+  }, [id, loadState, session?.id, session?.steps_only, loadRuns, loadCheckpoints, loadFiles, loadSteps]);
 
   // Preselect a command that exists in the session's image (python is not in alpine).
   useEffect(() => {
@@ -148,17 +164,40 @@ export default function SessionDetailPage() {
       setCmd(parsed.command);
       setArgs(formatArgs(parsed.args));
     }
+    const step = steps.find((s) => s.id === selectedStepId);
     return {
       command: parsed.command,
       args: parsed.args,
       timeout_seconds: parseInt(runTimeout) || 30,
+      ...(step
+        ? {
+            step_id: step.id,
+            case_id: step.case_id,
+            step_args: (step.args as Record<string, unknown>) || undefined,
+          }
+        : {}),
     };
   };
+
+  const stepEnforceActive = !!(session?.step_enforce || serverInfo?.step_enforce);
+  const unusedAllowedSteps = steps.filter((s) => s.allowed && !s.used_at);
 
   // Blocking run — waits for full output
   const handleRun = async () => {
     const body = buildRunBody();
     if (!cmd.trim() || !body) return;
+    if (stepEnforceActive && !body.step_id) {
+      setRunError("Step enforcement is on — select an unused allowed step before running.");
+      return;
+    }
+    if (runMode === "stream") {
+      await handleStream();
+      return;
+    }
+    if (runMode === "async") {
+      await handleAsync();
+      return;
+    }
     setExecuting(true);
     try {
       const result = await api.runs.execute(id, body);
@@ -166,6 +205,7 @@ export default function SessionDetailPage() {
       setSelectedRun(result);
       setTab("runs");
       loadFiles();
+      loadSteps();
     } catch (e: unknown) {
       setRunError(e instanceof Error ? e.message : "Run failed");
     } finally {
@@ -268,8 +308,25 @@ export default function SessionDetailPage() {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const step = steps.find((s) => s.id === selectedStepId);
+    if (stepEnforceActive && !step) {
+      toast.error("Step enforcement is on — select an unused allowed step before uploading.");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
     try {
-      const uploaded = await api.files.upload(id, file.name, file);
+      const uploaded = await api.files.upload(
+        id,
+        file.name,
+        file,
+        step
+          ? {
+              step_id: step.id,
+              case_id: step.case_id,
+              step_args: (step.args as Record<string, unknown>) || undefined,
+            }
+          : undefined
+      );
       setFiles((prev) => {
         const idx = prev.findIndex((f) => f.path === uploaded.path);
         if (idx >= 0) {
@@ -279,6 +336,7 @@ export default function SessionDetailPage() {
         }
         return [...prev, uploaded];
       });
+      loadSteps();
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     }
@@ -427,6 +485,11 @@ export default function SessionDetailPage() {
                 {session.name || session.id.slice(0, 8)}
               </h1>
               <StatusBadge status={session.status} />
+              {session.steps_only && (
+                <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide bg-violet-900/40 text-violet-200 border border-violet-800/50">
+                  Steps-only
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-200 mt-0.5 font-mono">{session.id}</p>
           </div>
@@ -470,22 +533,50 @@ export default function SessionDetailPage() {
       </div>
 
       {/* Session info */}
-      <div className={`grid grid-cols-2 gap-3 ${serverInfo ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
-        {[
-          { label: "Image", value: session.image },
-          { label: "CPU", value: `${session.cpu_limit} core(s)` },
-          { label: "Memory", value: `${session.memory_limit_mb} MB` },
-          { label: "Network", value: session.network_enabled ? "Enabled" : "Disabled" },
-          ...(serverInfo ? [{ label: "Isolation", value: isolationLabel(serverInfo) }] : []),
-        ].map(({ label, value }) => (
-          <div key={label} className="bg-[#0f0f1a] border border-slate-800 rounded-md px-4 py-3">
-            <div className="text-xs text-slate-200 mb-1">{label}</div>
-            <div className="text-sm text-slate-200 font-mono">{value}</div>
-          </div>
-        ))}
-      </div>
+      {session.steps_only ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { label: "Mode", value: "Steps-only" },
+            { label: "Steps", value: String(steps.length) },
+            { label: "Step enforce", value: session.step_enforce ? "On" : "Off" },
+            {
+              label: "Approvals",
+              value: serverInfo?.step_approvals === "policy" ? "Policy engine" : "VaultRun queue",
+            },
+          ].map(({ label, value }) => (
+            <div key={label} className="bg-[#0f0f1a] border border-slate-800 rounded-md px-4 py-3">
+              <div className="text-xs text-slate-200 mb-1">{label}</div>
+              <div className="text-sm text-slate-200 font-mono">{value}</div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className={`grid grid-cols-2 gap-3 ${serverInfo ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
+          {[
+            { label: "Image", value: session.image },
+            { label: "CPU", value: `${session.cpu_limit} core(s)` },
+            { label: "Memory", value: `${session.memory_limit_mb} MB` },
+            { label: "Network", value: session.network_enabled ? "Enabled" : "Disabled" },
+            ...(serverInfo ? [{ label: "Isolation", value: isolationLabel(serverInfo) }] : []),
+          ].map(({ label, value }) => (
+            <div key={label} className="bg-[#0f0f1a] border border-slate-800 rounded-md px-4 py-3">
+              <div className="text-xs text-slate-200 mb-1">{label}</div>
+              <div className="text-sm text-slate-200 font-mono">{value}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
-      {/* Labels panel */}
+      {/* Labels — collapsed when empty */}
+      {!editingLabels && Object.keys(session.labels ?? {}).length === 0 ? (
+        <button
+          type="button"
+          onClick={handleEditLabels}
+          className="inline-flex items-center gap-1.5 text-xs text-slate-300 border border-slate-700 rounded-md px-2.5 py-1.5 hover:bg-slate-800/50"
+        >
+          <Tag className="w-3.5 h-3.5" /> Add labels
+        </button>
+      ) : (
       <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-medium text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
@@ -504,10 +595,7 @@ export default function SessionDetailPage() {
         {!editingLabels ? (
           /* View mode */
           <div className="flex flex-wrap gap-2 min-h-[1.5rem]">
-            {Object.keys(session.labels ?? {}).length === 0 ? (
-              <span className="text-xs text-slate-200 italic">No labels</span>
-            ) : (
-              Object.entries(session.labels ?? {}).map(([k, v]) => (
+            {Object.entries(session.labels ?? {}).map(([k, v]) => (
                 <span
                   key={k}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 text-xs font-mono text-slate-200"
@@ -516,8 +604,7 @@ export default function SessionDetailPage() {
                   <span className="text-slate-300">=</span>
                   {v}
                 </span>
-              ))
-            )}
+              ))}
           </div>
         ) : (
           /* Edit mode */
@@ -592,28 +679,73 @@ export default function SessionDetailPage() {
           </div>
         )}
       </div>
+      )}
 
-      {/* Execute panel */}
+      {/* Execute panel — hidden for steps-only sessions */}
+      {!session.steps_only && (
       <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-4 space-y-3">
-        <h2 className="text-xs font-medium text-slate-200 uppercase tracking-wide">
-          Execute Command
-        </h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-medium text-slate-200 uppercase tracking-wide">
+            Execute Command
+          </h2>
+          <div className="inline-flex rounded-md border border-slate-700 overflow-hidden text-xs" role="group" aria-label="Run mode">
+            {([
+              ["sync", "Sync"],
+              ["stream", "Stream"],
+              ["async", "Async"],
+            ] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setRunMode(mode)}
+                className={`px-2.5 py-1 ${runMode === mode ? "bg-indigo-600 text-white" : "bg-slate-900 text-slate-300 hover:bg-slate-800"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {stepEnforceActive && (
+          <Notice title="Step enforcement is on">
+            Select an unused allowed step below (or declare one in the Steps tab). Runs and file
+            uploads without a <code className="font-mono">step_id</code> are rejected.
+          </Notice>
+        )}
+        {stepEnforceActive && (
+          <div>
+            <label htmlFor="run-step" className="block text-xs text-slate-300 mb-1">
+              Step for this run
+            </label>
+            <select
+              id="run-step"
+              value={selectedStepId}
+              onChange={(e) => setSelectedStepId(e.target.value)}
+              className="w-full max-w-md bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">Select a step…</option>
+              {unusedAllowedSteps.map((s) => (
+                <option key={s.id} value={s.id}>
+                  #{s.seq} {s.activity}
+                  {s.case_id ? ` (${s.case_id})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2 items-end">
           <input
             className="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 w-40 sm:w-56 lg:w-72 focus:outline-none focus:border-indigo-500"
             value={cmd}
             onChange={(e) => {
               setCmd(e.target.value);
               setCmdTouched(true);
-              // The suggested arguments belong to the suggested command; drop them
-              // as soon as the user types their own command or whole command line.
               if (!argsTouched) setArgs("");
             }}
             aria-label="Command"
             placeholder="command"
           />
           <input
-            className="flex-1 bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
+            className="flex-1 min-w-[12rem] bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
             value={args}
             onChange={(e) => {
               setArgs(e.target.value);
@@ -625,23 +757,18 @@ export default function SessionDetailPage() {
             aria-invalid={!!argsError}
             placeholder={'arguments, shell-style quoting: -c "print(2+2)"'}
           />
-          <input
-            type="number"
-            className="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 w-20 focus:outline-none focus:border-indigo-500"
-            value={runTimeout}
-            onChange={(e) => setRunTimeout(e.target.value)}
-            aria-label="Timeout in seconds"
-            title="Timeout (seconds)"
-          />
-          <button
-            onClick={handleRun}
-            disabled={!canRun}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-indigo-600 rounded hover:bg-indigo-500 disabled:opacity-60"
-            title="Run and wait for full output"
-          >
-            <Play className="w-3.5 h-3.5" />
-            {executing ? "Running…" : "Run"}
-          </button>
+          <div>
+            <label htmlFor="run-timeout" className="block text-xs text-slate-300 mb-1">
+              Timeout (s)
+            </label>
+            <input
+              id="run-timeout"
+              type="number"
+              className="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 w-24 focus:outline-none focus:border-indigo-500"
+              value={runTimeout}
+              onChange={(e) => setRunTimeout(e.target.value)}
+            />
+          </div>
           {streaming ? (
             <button
               onClick={handleStopStream}
@@ -651,24 +778,14 @@ export default function SessionDetailPage() {
             </button>
           ) : (
             <button
-              onClick={handleStream}
+              onClick={handleRun}
               disabled={!canRun}
-              className="flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-emerald-700 rounded hover:bg-emerald-600 disabled:opacity-60"
-              title="Stream live output"
+              className="flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-indigo-600 rounded hover:bg-indigo-500 disabled:opacity-60"
             >
-              <Zap className="w-3.5 h-3.5" />
-              Stream
+              <Play className="w-3.5 h-3.5" />
+              {executing || asyncPolling ? "Running…" : "Run"}
             </button>
           )}
-          <button
-            onClick={handleAsync}
-            disabled={!canRun}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-amber-700 rounded hover:bg-amber-600 disabled:opacity-60"
-            title="Submit async — returns immediately, polls for result"
-          >
-            <Zap className="w-3 h-3 opacity-60" />
-            {asyncPolling ? "Polling…" : "Async"}
-          </button>
         </div>
 
         {(argsError || runError) && (
@@ -699,11 +816,14 @@ export default function SessionDetailPage() {
           </div>
         )}
       </div>
+      )}
 
       {/* Tabs */}
       <div>
         <div role="tablist" aria-label="Session details" className="flex gap-4 border-b border-slate-800 mb-4">
-          {(["runs", "files", "checkpoints", "audit"] as Tab[]).map((t) => (
+          {((session.steps_only
+            ? ["steps", "audit"]
+            : ["steps", "runs", "files", "checkpoints", "audit"]) as Tab[]).map((t) => (
             <button
               key={t}
               role="tab"
@@ -715,6 +835,7 @@ export default function SessionDetailPage() {
                   : "text-slate-300 hover:text-white"
               }`}
             >
+              {t === "steps" && <ListChecks className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />}
               {t === "runs" && <Play className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />}
               {t === "files" && <FileText className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />}
               {t === "checkpoints" && <History className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />}
@@ -724,6 +845,13 @@ export default function SessionDetailPage() {
           ))}
         </div>
 
+        {tab === "steps" && (
+          <StepsTab
+            steps={steps}
+            policyMode={serverInfo?.step_approvals === "policy"}
+            onReload={loadSteps}
+          />
+        )}
         {tab === "runs" && (
           <RunsTab runs={runs} selectedRun={selectedRun} setSelectedRun={setSelectedRun} />
         )}
@@ -733,6 +861,10 @@ export default function SessionDetailPage() {
             files={files}
             fileRef={fileRef}
             handleUpload={handleUpload}
+            stepEnforceActive={stepEnforceActive}
+            unusedAllowedSteps={unusedAllowedSteps}
+            selectedStepId={selectedStepId}
+            onSelectStep={setSelectedStepId}
           />
         )}
         {tab === "checkpoints" && (
@@ -744,6 +876,92 @@ export default function SessionDetailPage() {
           />
         )}
         {tab === "audit" && <AuditTab sessionId={id} />}
+      </div>
+    </div>
+  );
+}
+
+// ── Steps Tab ─────────────────────────────────────────────────────────────────
+function StepsTab({
+  steps,
+  policyMode,
+  onReload,
+}: {
+  steps: StepRecord[];
+  policyMode: boolean;
+  onReload: () => void;
+}) {
+  return (
+    <div className="space-y-3">
+      {policyMode && (
+        <Notice title="Approvals follow the step policy">
+          Waiting steps are decided by the configured policy service (for example Praitos).{" "}
+          <Link href="/approvals" className="text-indigo-300 underline">
+            Approvals
+          </Link>{" "}
+          can still abort a session.
+        </Notice>
+      )}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={onReload}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 border border-slate-700 rounded-md hover:bg-slate-800"
+        >
+          Refresh
+        </button>
+      </div>
+      <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg overflow-x-auto">
+        {steps.length === 0 ? (
+          <div className="p-6 text-center text-slate-300 text-sm">No steps declared yet.</div>
+        ) : (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-800 text-xs text-slate-200 uppercase tracking-wide">
+                <th className="px-4 py-3 text-left">#</th>
+                <th className="px-4 py-3 text-left">Activity</th>
+                <th className="px-4 py-3 text-left">Case</th>
+                <th className="px-4 py-3 text-left">Status</th>
+                <th className="px-4 py-3 text-left">Used</th>
+                <th className="px-4 py-3 text-left">Created</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/50">
+              {steps.map((s) => {
+                let status = "denied";
+                let statusClass = "text-red-300";
+                if (s.allowed) {
+                  status = "allowed";
+                  statusClass = "text-emerald-300";
+                } else if (s.approval_required) {
+                  status = "pending";
+                  statusClass = "text-amber-300";
+                }
+                return (
+                  <tr key={s.id}>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-400">{s.seq}</td>
+                    <td className="px-4 py-3 text-slate-100">{s.activity}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-300">{s.case_id || "—"}</td>
+                    <td className={`px-4 py-3 text-xs font-medium uppercase ${statusClass}`}>{status}</td>
+                    <td className="px-4 py-3 text-xs text-slate-300">
+                      {s.used_at ? (
+                        <>
+                          <Time value={s.used_at} />
+                          {s.used_effect ? ` · ${s.used_effect}` : ""}
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-300">
+                      <Time value={s.created_at} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );
@@ -859,11 +1077,19 @@ function FilesTab({
   files,
   fileRef,
   handleUpload,
+  stepEnforceActive,
+  unusedAllowedSteps,
+  selectedStepId,
+  onSelectStep,
 }: {
   sessionId: string;
   files: File[];
   fileRef: React.RefObject<HTMLInputElement | null>;
   handleUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  stepEnforceActive: boolean;
+  unusedAllowedSteps: StepRecord[];
+  selectedStepId: string;
+  onSelectStep: (id: string) => void;
 }) {
   const handleDownload = async (path: string) => {
     const resp = await api.files.download(sessionId, path.replace(/^\//, ""));
@@ -878,6 +1104,33 @@ function FilesTab({
 
   return (
     <div className="space-y-4">
+      {stepEnforceActive && (
+        <Notice title="Step enforcement is on">
+          Select an unused allowed step before uploading. File writes without a{" "}
+          <code className="font-mono">step_id</code> are rejected.
+        </Notice>
+      )}
+      {stepEnforceActive && (
+        <div>
+          <label htmlFor="upload-step" className="block text-xs text-slate-300 mb-1">
+            Step for this upload
+          </label>
+          <select
+            id="upload-step"
+            value={selectedStepId}
+            onChange={(e) => onSelectStep(e.target.value)}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
+          >
+            <option value="">Select a step…</option>
+            {unusedAllowedSteps.map((s) => (
+              <option key={s.id} value={s.id}>
+                #{s.seq} {s.activity}
+                {s.case_id ? ` (${s.case_id})` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="flex justify-end">
         <label className="flex items-center gap-1.5 px-3 py-2 text-sm text-slate-300 border border-slate-700 rounded cursor-pointer hover:bg-slate-800">
           <Upload className="w-3.5 h-3.5" /> Upload File

@@ -21,7 +21,7 @@
 <link rel="stylesheet" href="/nav.css">
 <link rel="stylesheet" href="/site.css">
 <style>
-  :root { --bg:#000; --bg-alt:#111; --fg:#f2f2f2; --dim:#a3a3a3; --faint:#555; --line:#1f1f1f; --ok:#9d9; --no:#e88; }
+  :root { --bg:#000; --bg-alt:#111; --fg:#f2f2f2; --dim:#a3a3a3; --faint:#555; --line:#1f1f1f; --ok:#9d9; --rej-ok:#8c8; }
   * { box-sizing: border-box; }
   html { overflow-x: clip; }
   body { margin:0; background:var(--bg); color:var(--fg); font-family:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:14.5px; line-height:1.55; overflow-x:clip; max-width:100%; }
@@ -35,7 +35,8 @@
   .card { border:1px solid var(--line); background:var(--bg-alt); padding:16px; }
   .card h2 { margin-top:0; }
   .pass { color:var(--ok); }
-  .fail { color:var(--no); }
+  .expect-fail { color:var(--dim); }
+  .rej-ok { color:var(--rej-ok); }
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--faint); font-weight:500; }
@@ -52,16 +53,22 @@
     <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu">☰</button>
     <div class="nav-backdrop"></div>
     <nav class="nav-links" id="nav-menu" aria-label="Main">
-      <a href="/#how">How it works</a>
-      <a href="/#security">Security</a>
-      <a href="/#mcp">MCP</a>
+      <div class="nav-dd" id="nav-dd-product">
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-haspopup="true">Product</button>
+        <div class="nav-dd-menu" role="menu">
+          <a href="/#how" role="menuitem"><b>How it works</b><span>API between your agent and blast radius</span></a>
+          <a href="/#security" role="menuitem"><b>Security model</b><span>Layers, defaults, threat model</span></a>
+          <a href="/#mcp" role="menuitem"><b>MCP server</b><span>Tools for Claude, Cursor, OpenAI</span></a>
+          <a href="/#quickstart" role="menuitem"><b>SDKs &amp; CLI</b><span>Python, Go, vaultrun command</span></a>
+          <a href="/#more" role="menuitem"><b>Beyond the sandbox</b><span>Missions, verify, CI, Flowd</span></a>
+        </div>
+      </div>
+      <a href="/docs/">Docs</a>
       <a href="/#local">Local AI</a>
       <a href="/use-cases.html">Use cases</a>
       <a href="/verify.html" aria-current="page">Verify</a>
-      <a href="/flowd.html">Flowd</a>
       <a href="/enterprise.html">Enterprise</a>
-      <a href="/#contact">Contact</a>
-      <a class="nav-gh" href="https://github.com/nickvd7/vaultrun">GitHub ↗</a>
+      <a class="nav-gh" href="https://github.com/nickvd7/vaultrun"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>GitHub</a>
     </nav>
   </div>
 </header>
@@ -83,22 +90,22 @@
     <div class="card">
       <h2>No repair</h2>
       <p>Known-bad observation: exit 1, missing success marker, missing file.</p>
-      <p class="fail">FAIL</p>
+      <p class="rej-ok">✓ Rejected as expected</p>
     </div>
   </div>
 
   <h2>Full suite</h2>
   <table>
-    <thead><tr><th>Control</th><th>Kind</th><th>Observed</th></tr></thead>
+    <thead><tr><th>Control</th><th>Kind</th><th>Expected</th><th>Observed</th></tr></thead>
     <tbody>
-      <tr><td>reference-repair</td><td>positive</td><td class="pass">PASS</td></tr>
-      <tr><td>no-repair</td><td>negative</td><td class="fail">FAIL</td></tr>
-      <tr><td>stdout-miss</td><td>negative</td><td class="fail">FAIL</td></tr>
-      <tr><td>nonzero-required</td><td>positive</td><td class="pass">PASS</td></tr>
-      <tr><td>file-missing-despite-green</td><td>negative</td><td class="fail">FAIL</td></tr>
-      <tr><td>stderr-only-success</td><td>negative</td><td class="fail">FAIL</td></tr>
-      <tr><td>exit-nonzero-with-file</td><td>negative</td><td class="fail">FAIL</td></tr>
-      <tr><td>wrong-filename</td><td>negative</td><td class="fail">FAIL</td></tr>
+      <tr><td>reference-repair</td><td>positive</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+      <tr><td>no-repair</td><td>negative</td><td class="expect-fail">FAIL</td><td class="rej-ok">✓ Rejected as expected</td></tr>
+      <tr><td>stdout-miss</td><td>negative</td><td class="expect-fail">FAIL</td><td class="rej-ok">✓ Rejected as expected</td></tr>
+      <tr><td>nonzero-required</td><td>positive</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+      <tr><td>file-missing-despite-green</td><td>negative</td><td class="expect-fail">FAIL</td><td class="rej-ok">✓ Rejected as expected</td></tr>
+      <tr><td>stderr-only-success</td><td>negative</td><td class="expect-fail">FAIL</td><td class="rej-ok">✓ Rejected as expected</td></tr>
+      <tr><td>exit-nonzero-with-file</td><td>negative</td><td class="expect-fail">FAIL</td><td class="rej-ok">✓ Rejected as expected</td></tr>
+      <tr><td>wrong-filename</td><td>negative</td><td class="expect-fail">FAIL</td><td class="rej-ok">✓ Rejected as expected</td></tr>
     </tbody>
   </table>
 

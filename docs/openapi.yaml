@@ -434,6 +434,9 @@ paths:
     post:
       tags: [sessions]
       summary: Create a sandbox session
+      description: >
+        Unknown JSON fields are rejected with 400. Steps-only sessions use
+        `steps_only: true`, not a `mode` field.
       requestBody:
         required: true
         content:

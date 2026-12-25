@@ -127,6 +127,7 @@ func newTestRouter(db *sqlx.DB) *gin.Engine {
 	sessH := handlers.NewSessionHandler(hub)
 	api.GET("/sessions", sessH.List)
 	api.GET("/sessions/:id", sessH.Get)
+	api.DELETE("/sessions/:id", sessH.Delete)
 	api.PATCH("/sessions/:id/labels", sessH.UpdateLabels)
 
 	orgH := handlers.NewOrgHandler(hub)
@@ -138,6 +139,7 @@ func newTestRouter(db *sqlx.DB) *gin.Engine {
 	api.GET("/orgs/:id/members", orgH.ListMembers)
 	api.DELETE("/orgs/:id/members/:principal", orgH.RemoveMember)
 	api.GET("/orgs/:id/sessions", orgH.ListSessions)
+	api.GET("/me/orgs", orgH.ListMine)
 
 	policyH := handlers.NewPolicyHandler(hub)
 	api.GET("/policy", policyH.Get)
@@ -841,6 +843,24 @@ func seedSession(t *testing.T, db *sqlx.DB, actor string) {
 	}
 }
 
+// TestSessionCreateRejectsUnknownFields verifies unknown JSON keys are rejected.
+func TestSessionCreateRejectsUnknownFields(t *testing.T) {
+	truncateAll(t)
+	r := newSessionQuotaRouter(t, testDB, 0)
+
+	w := rec(r, "POST", "/api/v1/sessions", `{"mode":"steps"}`, masterHdr())
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for unknown field, got %d: %s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "unknown field") && !strings.Contains(body, "mode") {
+		t.Fatalf("expected unknown-field error, got: %s", body)
+	}
+	if !strings.Contains(body, "steps_only") {
+		t.Fatalf("expected steps_only hint, got: %s", body)
+	}
+}
+
 // TestSessionQuotaEnforced verifies that a non-master actor cannot exceed
 // MAX_SESSIONS_PER_ACTOR concurrent sessions.
 func TestSessionQuotaEnforced(t *testing.T) {
@@ -966,6 +986,20 @@ func TestOrgDelete(t *testing.T) {
 	}
 }
 
+func createNamedKey(t *testing.T, r *gin.Engine, name string) (id, plain string) {
+	t.Helper()
+	wk := rec(r, "POST", "/api/v1/keys", `{"name":"`+name+`"}`, masterHdr())
+	if wk.Code != http.StatusCreated {
+		t.Fatalf("create key %s: want 201, got %d: %s", name, wk.Code, wk.Body)
+	}
+	var created struct {
+		ID  string `json:"id"`
+		Key string `json:"key"`
+	}
+	_ = json.NewDecoder(wk.Body).Decode(&created)
+	return created.ID, created.Key
+}
+
 func TestOrgMemberAddAndList(t *testing.T) {
 	truncateAll(t)
 	r := newTestRouter(testDB)
@@ -976,11 +1010,18 @@ func TestOrgMemberAddAndList(t *testing.T) {
 	_ = json.NewDecoder(wo.Body).Decode(&org)
 	orgID := org["id"].(string)
 
-	// Add executor member
+	aliceID, _ := createNamedKey(t, r, "alice")
+
+	// Add executor member by key name — stored principal must be the key UUID.
 	wm := rec(r, "POST", "/api/v1/orgs/"+orgID+"/members",
 		`{"principal":"alice","role":"executor"}`, masterHdr())
 	if wm.Code != http.StatusCreated {
 		t.Fatalf("add member: want 201, got %d: %s", wm.Code, wm.Body)
+	}
+	var added map[string]interface{}
+	_ = json.NewDecoder(wm.Body).Decode(&added)
+	if added["principal"] != aliceID {
+		t.Fatalf("stored principal = %v, want key id %s", added["principal"], aliceID)
 	}
 
 	// List members
@@ -1000,6 +1041,53 @@ func TestOrgMemberAddAndList(t *testing.T) {
 	}
 }
 
+func TestOrgMemberAddByNameGrantsAccess(t *testing.T) {
+	truncateAll(t)
+	r := newTestRouter(testDB)
+
+	wo := rec(r, "POST", "/api/v1/orgs", `{"name":"Name Access"}`, masterHdr())
+	var org map[string]interface{}
+	_ = json.NewDecoder(wo.Body).Decode(&org)
+	orgID := org["id"].(string)
+
+	_, plain := createNamedKey(t, r, "name-member")
+	wm := rec(r, "POST", "/api/v1/orgs/"+orgID+"/members",
+		`{"principal":"name-member","role":"viewer"}`, masterHdr())
+	if wm.Code != http.StatusCreated {
+		t.Fatalf("add by name: want 201, got %d: %s", wm.Code, wm.Body)
+	}
+
+	hdr := map[string]string{"X-API-Key": plain}
+	wg := rec(r, "GET", "/api/v1/orgs/"+orgID, "", hdr)
+	if wg.Code != http.StatusOK {
+		t.Fatalf("member GET org: want 200, got %d: %s", wg.Code, wg.Body)
+	}
+	wme := rec(r, "GET", "/api/v1/me/orgs", "", hdr)
+	if wme.Code != http.StatusOK {
+		t.Fatalf("me/orgs: want 200, got %d: %s", wme.Code, wme.Body)
+	}
+	var mine struct {
+		Orgs []map[string]interface{} `json:"orgs"`
+	}
+	_ = json.NewDecoder(wme.Body).Decode(&mine)
+	if len(mine.Orgs) != 1 {
+		t.Fatalf("me/orgs: want 1 org, got %d (%v)", len(mine.Orgs), mine.Orgs)
+	}
+}
+
+func TestOrgMemberAddUnknownPrincipal(t *testing.T) {
+	truncateAll(t)
+	r := newTestRouter(testDB)
+	wo := rec(r, "POST", "/api/v1/orgs", `{"name":"Bad Principal"}`, masterHdr())
+	var org map[string]interface{}
+	_ = json.NewDecoder(wo.Body).Decode(&org)
+	wm := rec(r, "POST", "/api/v1/orgs/"+org["id"].(string)+"/members",
+		`{"principal":"no-such-key","role":"viewer"}`, masterHdr())
+	if wm.Code != http.StatusBadRequest {
+		t.Fatalf("unknown principal: want 400, got %d: %s", wm.Code, wm.Body)
+	}
+}
+
 func TestOrgMemberRemove(t *testing.T) {
 	truncateAll(t)
 	r := newTestRouter(testDB)
@@ -1009,6 +1097,7 @@ func TestOrgMemberRemove(t *testing.T) {
 	_ = json.NewDecoder(wo.Body).Decode(&org)
 	orgID := org["id"].(string)
 
+	createNamedKey(t, r, "bob")
 	rec(r, "POST", "/api/v1/orgs/"+orgID+"/members",
 		`{"principal":"bob","role":"viewer"}`, masterHdr())
 
@@ -1037,6 +1126,7 @@ func TestOrgMemberRoleUpdate(t *testing.T) {
 	_ = json.NewDecoder(wo.Body).Decode(&org)
 	orgID := org["id"].(string)
 
+	createNamedKey(t, r, "carol")
 	// Add as viewer
 	rec(r, "POST", "/api/v1/orgs/"+orgID+"/members",
 		`{"principal":"carol","role":"viewer"}`, masterHdr())
@@ -1058,6 +1148,48 @@ func TestOrgMemberRoleUpdate(t *testing.T) {
 	}
 	if listResp.Members[0]["role"] != "admin" {
 		t.Errorf("want role=admin after promotion, got %v", listResp.Members[0]["role"])
+	}
+}
+
+func TestOrgDemotedCreatorLosesElevatedAccess(t *testing.T) {
+	truncateAll(t)
+	r := newTestRouter(testDB)
+
+	wo := rec(r, "POST", "/api/v1/orgs", `{"name":"Demote Org"}`, masterHdr())
+	var org map[string]interface{}
+	_ = json.NewDecoder(wo.Body).Decode(&org)
+	orgID := org["id"].(string)
+	orgUUID := uuid.MustParse(orgID)
+
+	creatorID, creatorKey := createNamedKey(t, r, "creator")
+	rec(r, "POST", "/api/v1/orgs/"+orgID+"/members",
+		`{"principal":"`+creatorID+`","role":"executor"}`, masterHdr())
+
+	sessID := uuid.New()
+	_, err := testDB.ExecContext(context.Background(), `
+		INSERT INTO sessions (id, image, status, network_enabled, cpu_limit,
+		    memory_limit_mb, timeout_seconds, workspace_path, labels, allowed_hosts,
+		    created_by, org_id, created_at, updated_at)
+		VALUES ($1, 'python:3.12-slim', 'running', false, 1.0,
+		    512, 300, '/tmp/ws', '{}', '{}', $2, $3, NOW(), NOW())`,
+		sessID, creatorID, orgUUID,
+	)
+	if err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+
+	// Demote creator to viewer.
+	rec(r, "POST", "/api/v1/orgs/"+orgID+"/members",
+		`{"principal":"`+creatorID+`","role":"viewer"}`, masterHdr())
+
+	hdr := map[string]string{"X-API-Key": creatorKey}
+	// Viewer may still read.
+	if w := rec(r, "GET", "/api/v1/sessions/"+sessID.String(), "", hdr); w.Code != http.StatusOK {
+		t.Fatalf("viewer GET session: want 200, got %d: %s", w.Code, w.Body)
+	}
+	// Delete requires admin — demoted creator must not keep creator bypass.
+	if w := rec(r, "DELETE", "/api/v1/sessions/"+sessID.String(), "", hdr); w.Code != http.StatusNotFound {
+		t.Fatalf("demoted creator DELETE: want 404, got %d: %s", w.Code, w.Body)
 	}
 }
 

@@ -526,6 +526,32 @@ func ListAPIKeys(ctx context.Context, db *sqlx.DB) ([]*models.APIKey, error) {
 	return keys, err
 }
 
+// ResolveAPIKeyPrincipal maps an org-member principal to the API key UUID that
+// auth middleware stores as the actor. Callers may pass either the key ID or
+// the unique key name; both resolve to the same ID string.
+func ResolveAPIKeyPrincipal(ctx context.Context, db *sqlx.DB, principal string) (string, error) {
+	principal = strings.TrimSpace(principal)
+	if principal == "" {
+		return "", sql.ErrNoRows
+	}
+	if id, err := uuid.Parse(principal); err == nil {
+		var exists bool
+		if err := db.GetContext(ctx, &exists, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = $1)`, id); err != nil {
+			return "", err
+		}
+		if !exists {
+			return "", sql.ErrNoRows
+		}
+		return id.String(), nil
+	}
+	var id string
+	err := db.GetContext(ctx, &id, `SELECT id::text FROM api_keys WHERE name = $1`, principal)
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // APIKeyNames maps actor identifiers (API key UUIDs, or "master") to key names.
 // Identifiers that are not UUIDs or belong to a deleted key are left out, so
 // callers fall back to showing the raw identifier.

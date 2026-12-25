@@ -4,7 +4,7 @@ import { Fragment } from "react";
 import { ShieldCheck, ShieldAlert, ShieldQuestion, ArrowUpDown } from "lucide-react";
 import type { AuditLog } from "@/types";
 
-export type Namespace = "session" | "file" | "command" | "apikey" | "secret" | "other";
+export type Namespace = "session" | "file" | "command" | "apikey" | "secret" | "step" | "evidence" | "other";
 
 export function namespace(action: string): Namespace {
   if (action.startsWith("session.")) return "session";
@@ -12,6 +12,8 @@ export function namespace(action: string): Namespace {
   if (action.startsWith("command.")) return "command";
   if (action.startsWith("apikey.")) return "apikey";
   if (action.startsWith("secret.")) return "secret";
+  if (action.startsWith("step.")) return "step";
+  if (action.startsWith("evidence.")) return "evidence";
   return "other";
 }
 
@@ -21,6 +23,8 @@ export const NS_CHIP: Record<Namespace, string> = {
   command: "bg-indigo-900/30 text-indigo-200 border border-indigo-800/50",
   apikey: "bg-amber-900/30 text-amber-200 border border-amber-800/50",
   secret: "bg-rose-900/30 text-rose-200 border border-rose-800/50",
+  step: "bg-violet-900/30 text-violet-200 border border-violet-800/50",
+  evidence: "bg-teal-900/30 text-teal-200 border border-teal-800/50",
   other: "bg-slate-800 text-slate-300 border border-slate-700",
 };
 

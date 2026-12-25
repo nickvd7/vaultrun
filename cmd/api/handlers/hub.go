@@ -195,9 +195,9 @@ func parseUUID(c *gin.Context, param string) (uuid.UUID, bool) {
 //
 // Access is granted when any of the following is true:
 //  1. actor is "master" (always full access)
-//  2. actor is the session owner (full access)
-//  3. the session belongs to an org and the actor is a member with
-//     role ≥ minRole
+//  2. the session belongs to an org and the actor is a member with
+//     role ≥ minRole (the creator is not exempt — demotion must stick)
+//  3. the session has no org and the actor is the session owner
 //
 // On failure, the handler writes the appropriate JSON response (always 404
 // to avoid leaking session existence to unauthorized callers) and returns nil.
@@ -235,14 +235,15 @@ func (h *Hub) sessionIfAccessible(c *gin.Context, sessionID uuid.UUID, minRole s
 	if actor == "master" {
 		return session, nil
 	}
-	if session.CreatedBy == actor {
-		return session, nil
-	}
 	if session.OrgID != nil {
 		role, err := dbpkg.GetOrgMemberRole(c.Request.Context(), h.db, *session.OrgID, actor)
 		if err == nil && models.RoleAtLeast(role, minRole) {
 			return session, nil
 		}
+		return nil, errSessionAccessDenied
+	}
+	if session.CreatedBy == actor {
+		return session, nil
 	}
 	return nil, errSessionAccessDenied
 }

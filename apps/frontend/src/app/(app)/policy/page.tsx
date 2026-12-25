@@ -89,7 +89,14 @@ export default function PolicyPage() {
       {isMaster === false && <MasterKeyNotice what="Viewing and testing the policy" />}
       {loadError && isMaster !== false && <Notice tone="error" title="Could not load the policy">{loadError}</Notice>}
 
-      {/* Status card */}
+      {loading && (
+        <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-8 text-center text-slate-300 text-sm">
+          Loading…
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+      {/* Status / source */}
       {!loading && status && (
         <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-5 space-y-3">
           <div className="flex items-center gap-3">
@@ -131,11 +138,10 @@ export default function PolicyPage() {
             </p>
           )}
 
-          {/* Policy content */}
           {status.enabled && status.content && (
             <div className="mt-2">
               <p className="text-xs text-slate-200 uppercase tracking-wide mb-2">Policy source</p>
-              <pre className="bg-slate-950 border border-slate-800 rounded-lg px-4 py-3 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed whitespace-pre">
+              <pre className="bg-slate-950 border border-slate-800 rounded-lg px-4 py-3 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed whitespace-pre max-h-[28rem]">
                 {status.content}
               </pre>
             </div>
@@ -143,12 +149,7 @@ export default function PolicyPage() {
         </div>
       )}
 
-      {loading && (
-        <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-8 text-center text-slate-300 text-sm">
-          Loading…
-        </div>
-      )}
-
+      <div className="space-y-4">
       {isMaster !== false && (
         <div className="bg-[#0f0f1a] border border-slate-800 rounded-lg p-5 space-y-4">
           <h2 className="text-sm font-medium text-slate-300">Policy Test</h2>
@@ -298,6 +299,8 @@ export default function PolicyPage() {
           )}
         </div>
       )}
+      </div>
+      </div>
     </div>
   );
 }

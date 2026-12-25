@@ -2,7 +2,7 @@ export interface Session {
   id: string;
   name?: string;
   image: string;
-  status: "created" | "running" | "stopped" | "error";
+  status: "created" | "running" | "stopped" | "error" | "paused";
   container_id?: string;
   network_enabled: boolean;
   cpu_limit: number;
@@ -31,6 +31,49 @@ export interface Session {
 
   max_agents?: number;
   allow_collaboration?: boolean;
+
+  /** No Docker container — business steps only (Proofline Gateway, etc.). */
+  steps_only?: boolean;
+  /** Effects in this session require an unused allowed step_id. */
+  step_enforce?: boolean;
+  paused_at?: string;
+  pause_reason?: string;
+}
+
+export interface StepRecord {
+  id: string;
+  session_id: string;
+  case_id: string;
+  seq: number;
+  activity: string;
+  args?: unknown;
+  allowed: boolean;
+  approval_required?: boolean;
+  reason?: string;
+  details?: unknown;
+  actor?: string;
+  created_at: string;
+  used_at?: string;
+  used_effect?: string;
+  used_by?: string;
+}
+
+export interface Approval {
+  id: string;
+  session_id: string;
+  step_id: string;
+  case_id: string;
+  activity: string;
+  args?: unknown;
+  status: "pending_approval" | "approved" | "denied" | "aborted" | string;
+  requested_by: string;
+  decided_by?: string;
+  reason?: string;
+  snapshot_id?: string;
+  token_expires_at?: string;
+  created_at: string;
+  decided_at?: string;
+  consumed_at?: string;
 }
 
 export interface Run {

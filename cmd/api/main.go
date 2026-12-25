@@ -290,12 +290,12 @@ func main() {
 	if key := cfg.Observability.EvidenceSigningKey; key != "" {
 		signer, err := evidence.ParseSigningKey(key)
 		if err != nil {
-			slog.Error("EVIDENCE_SIGNING_KEY is not usable", "err", err)
+			slog.Error("EVIDENCE_SIGNING_KEY is not usable; regenerate with ./scripts/ensure-secrets.sh or make prod-env", "err", err)
 			os.Exit(1)
 		}
 		pq, err := evidence.ParseMLDSAKey(cfg.Observability.EvidenceMLDSAKey)
 		if err != nil {
-			slog.Error("EVIDENCE_MLDSA_KEY is not usable; evidence signing needs the ML-DSA-44 key", "err", err)
+			slog.Error("EVIDENCE_MLDSA_KEY is not usable; evidence signing needs the ML-DSA-44 key — run ./scripts/ensure-secrets.sh or make prod-env to add it to .env", "err", err)
 			os.Exit(1)
 		}
 		signer.SetMLDSA(pq)

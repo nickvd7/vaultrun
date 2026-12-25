@@ -1,8 +1,9 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
-import { Shield, Eye, EyeOff, LogIn } from "lucide-react";
+import { Eye, EyeOff, LogIn } from "lucide-react";
 import { UNAUTHORIZED_EVENT, SSO_SESSION, authHeaders, clearStoredSignIn, sso } from "@/lib/api";
+import { VaultRunLogo } from "@/components/VaultRunLogo";
 
 interface ApiKeyContextValue {
   apiKey: string;
@@ -229,9 +230,7 @@ export function ApiKeyGate({ children }: { children: React.ReactNode }) {
       <div className="flex h-screen items-center justify-center bg-[#0a0a0f]">
         <div className="w-full max-w-sm space-y-6 px-6">
           <div className="flex flex-col items-center gap-3">
-            <div className="flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-900/40 border border-indigo-700/40">
-              <Shield className="w-6 h-6 text-indigo-400" />
-            </div>
+            <VaultRunLogo size="lg" wordmark={false} />
             <div className="text-center">
               <h1 className="text-xl font-semibold text-slate-100">Connect to VaultRun</h1>
               <p className="text-slate-300 text-sm mt-1">

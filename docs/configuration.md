@@ -29,7 +29,7 @@ openssl rand -hex 32
 |---|---|---|
 | `RATE_LIMIT_PER_MIN` | `120` | Max requests per minute per client IP on authenticated routes. `0` = disabled. |
 | `ACTOR_RATE_LIMIT_PER_MIN` | `0` | Max requests per minute per API key actor. `0` = inherit `RATE_LIMIT_PER_MIN`; `-1` = disabled. |
-| `CORS_ALLOWED_ORIGINS` | | Comma-separated list of allowed CORS origins. Empty = block all cross-origin requests (recommended for API-only use). |
+| `CORS_ALLOWED_ORIGINS` | | Comma-separated list of allowed CORS origins. Empty = block all cross-origin requests (recommended for API-only use). Cross-origin approval pages (e.g. Proofline `approve.html` posting to `/api/v1/approval-links/...`) must list their origin here, or browsers reject the preflight with HTTP 403 and UIs may show "VaultRun unreachable". Prefer same-origin serving via Caddy when possible. |
 
 When `REDIS_ADDR` is set, IP and actor limits use **Redis-backed fixed 1-minute buckets** (shared across API replicas; fail closed to in-memory on Redis errors). Without Redis, limits are process-local token buckets.
 

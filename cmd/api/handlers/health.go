@@ -93,6 +93,11 @@ func (hh *HealthHandler) Info(c *gin.Context) {
 	if hh.h.docker != nil {
 		runtime = hh.h.docker.Runtime()
 	}
+	stepApprovals := "queue"
+	if hh.h.cfg != nil && hh.h.cfg.Auth.StepApprovals != "" {
+		stepApprovals = hh.h.cfg.Auth.StepApprovals
+	}
+	hybrid := hh.h.evidenceSigner != nil && hh.h.evidenceSigner.PQKeyID() != ""
 	c.JSON(http.StatusOK, gin.H{
 		"version":        version.Version(),
 		"edition":        version.Edition,
@@ -104,7 +109,10 @@ func (hh *HealthHandler) Info(c *gin.Context) {
 		"evidence": gin.H{
 			"enabled":     hh.h.evidenceSigner != nil,
 			"timestamped": hh.h.evidenceTSAURL != "",
+			"hybrid":      hybrid,
 		},
-		"step_enforce": hh.h.stepEnforce(),
+		"step_enforce":          hh.h.stepEnforce(),
+		"step_approvals":        stepApprovals,
+		"step_policy_configured": hh.h.cfg != nil && hh.h.cfg.Auth.StepPolicyURL != "",
 	})
 }

@@ -205,7 +205,7 @@ func (env *Envelope) VerifyHybrid(pub ed25519.PublicKey, pq *mldsa.PublicKey) (*
 			return nil, fmt.Errorf("%w: pack is Ed25519-only but carries a second signature", ErrBadSignature)
 		}
 		if pq != nil {
-			return nil, fmt.Errorf("%w: pack has no ML-DSA signature, but this server signs with both; check a pack from before that without the ML-DSA key", ErrBadSignature)
+			return nil, fmt.Errorf("%w: pack has no ML-DSA signature, but hybrid signing requires both Ed25519 and ML-DSA-44 signatures; verify an Ed25519-only pack without the ML-DSA public key", ErrBadSignature)
 		}
 	case HybridSignatureAlg:
 		if env.PQSignature == nil {

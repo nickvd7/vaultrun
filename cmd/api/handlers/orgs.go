@@ -184,8 +184,11 @@ func (oh *OrgHandler) Delete(c *gin.Context) {
 // ─── Org members ─────────────────────────────────────────────────────────────
 
 type addMemberRequest struct {
-	Principal string `json:"principal" binding:"required"` // API key name (actor)
-	Role      string `json:"role"`                         // viewer | executor | admin; default executor
+	// Principal is an API key UUID (preferred) or the key's unique name.
+	// Auth middleware stores the key UUID as the actor, so names are resolved
+	// to IDs before the membership row is written.
+	Principal string `json:"principal" binding:"required"`
+	Role      string `json:"role"` // viewer | executor | admin; default executor
 }
 
 // POST /api/v1/orgs/:id/members  (master key or org admin)
@@ -204,12 +207,24 @@ func (oh *OrgHandler) AddMember(c *gin.Context) {
 		return
 	}
 
+	principalIn := strings.TrimSpace(req.Principal)
 	// Reject reserved identity sentinels as principals. These strings short-circuit
 	// RBAC checks elsewhere (e.g. "master" bypasses role lookups, "unknown" is the
 	// unauthenticated default), so allowing them as org members would let an org
 	// admin mint a poisoned membership row or squat on a sentinel identity.
-	if _, reserved := reservedActorNames[strings.ToLower(strings.TrimSpace(req.Principal))]; reserved {
+	if _, reserved := reservedActorNames[strings.ToLower(principalIn)]; reserved {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "principal name is reserved"})
+		return
+	}
+
+	principal, err := dbpkg.ResolveAPIKeyPrincipal(c.Request.Context(), oh.h.db, principalIn)
+	if err == sql.ErrNoRows {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "principal must be an existing API key id or unique key name"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to resolve org principal", "err", err, "method", c.Request.Method, "path", c.FullPath())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to resolve principal"})
 		return
 	}
 
@@ -224,7 +239,7 @@ func (oh *OrgHandler) AddMember(c *gin.Context) {
 
 	member := &models.OrgMember{
 		OrgID:     orgID,
-		Principal: req.Principal,
+		Principal: principal,
 		Role:      role,
 		CreatedAt: time.Now().UTC(),
 	}
@@ -239,7 +254,7 @@ func (oh *OrgHandler) AddMember(c *gin.Context) {
 		Action: models.ActionOrgMemberAdded,
 		Metadata: models.JSONB{
 			"org_id":    orgID.String(),
-			"principal": req.Principal,
+			"principal": principal,
 			"role":      role,
 		},
 	})
@@ -276,9 +291,18 @@ func (oh *OrgHandler) RemoveMember(c *gin.Context) {
 		return
 	}
 
-	principal := c.Param("principal")
-	if principal == "" {
+	principalIn := strings.TrimSpace(c.Param("principal"))
+	if principalIn == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "principal required"})
+		return
+	}
+	principal, err := dbpkg.ResolveAPIKeyPrincipal(c.Request.Context(), oh.h.db, principalIn)
+	if err == sql.ErrNoRows {
+		// Fall back to the raw path value so legacy rows stored by name can still be removed.
+		principal = principalIn
+	} else if err != nil {
+		slog.Error("failed to resolve org principal", "err", err, "method", c.Request.Method, "path", c.FullPath())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to resolve principal"})
 		return
 	}
 

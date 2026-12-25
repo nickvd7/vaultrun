@@ -1,4 +1,4 @@
-import type { Session, Run, File, AuditLog, AuditIntegrity, APIKey, CreatedKey, Pagination, PolicyStatus, PolicyEvalResult, PolicySimulateResult, RegressionCaseSummary, Snapshot, SharedArtifact, Checkpoint, CostMetric, SessionCostSummary, CostBreakdown, CostAlert } from "@/types";
+import type { Session, Run, File, AuditLog, AuditIntegrity, APIKey, CreatedKey, Pagination, PolicyStatus, PolicyEvalResult, PolicySimulateResult, RegressionCaseSummary, Snapshot, SharedArtifact, Checkpoint, CostMetric, SessionCostSummary, CostBreakdown, CostAlert, Approval, StepRecord } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -106,7 +106,12 @@ export interface ServerInfo {
   /** E.g. the license the Enterprise edition runs under; empty for Community. */
   edition_detail?: string;
   sandbox: { runtime: string; gvisor: boolean };
-  evidence: { enabled: boolean; timestamped: boolean };
+  evidence: { enabled: boolean; timestamped: boolean; hybrid?: boolean };
+  /** Global STEP_ENFORCE flag. */
+  step_enforce?: boolean;
+  /** queue = VaultRun approve/deny; policy = step policy (e.g. Praitos) decides. */
+  step_approvals?: "queue" | "policy" | string;
+  step_policy_configured?: boolean;
 }
 
 /** Single sign-on endpoints (VaultRun Enterprise). They live under /auth, next to /api. */
@@ -122,10 +127,15 @@ export const sso = {
       return null;
     }
   },
-  /** True when the browser holds a valid SSO session cookie. */
+  /** True when the browser holds a valid SSO session cookie.
+   * Expected 401 on cold sign-in is silent (no UNAUTHORIZED_EVENT). */
   hasSession: async (): Promise<boolean> => {
     try {
-      const resp = await fetch(`${API_BASE}/auth/me`, { headers: authHeaders(SSO_SESSION), credentials: "same-origin" });
+      const resp = await fetch(`${API_BASE}/auth/me`, {
+        headers: authHeaders(SSO_SESSION),
+        credentials: "same-origin",
+      });
+      // Do not call notifyUnauthorized — cold visits without a cookie always 401.
       return resp.ok;
     } catch {
       return false;
@@ -187,6 +197,12 @@ export const api = {
     delete: (id: string) =>
       request<void>(`/sessions/${id}`, { method: "DELETE" }),
 
+    abort: (id: string) =>
+      request<{ aborted: boolean; session_id: string }>(`/sessions/${id}/abort`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
     /** The signed evidence pack (JSON), for `vaultrun evidence verify`. */
     evidence: (id: string) =>
       fetch(`${API_BASE}/api/v1/sessions/${id}/evidence`, { headers: authHeaders() }),
@@ -195,6 +211,55 @@ export const api = {
       request<{ labels: Record<string, string> }>(`/sessions/${id}/labels`, {
         method: "PATCH",
         body: JSON.stringify({ labels }),
+      }),
+  },
+
+  steps: {
+    list: (sessionId: string, caseId?: string) => {
+      const qs = caseId ? `?case_id=${encodeURIComponent(caseId)}` : "";
+      return request<{ steps: StepRecord[] }>(`/sessions/${sessionId}/steps${qs}`).then(
+        (r) => r.steps ?? []
+      );
+    },
+    declare: (
+      sessionId: string,
+      body: { case_id?: string; activity: string; args?: Record<string, unknown> }
+    ) =>
+      request<{
+        allowed: boolean;
+        approval_required?: boolean;
+        status: string;
+        step: StepRecord;
+        approval_id?: string;
+        reason?: string;
+      }>(`/sessions/${sessionId}/steps`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    use: (
+      sessionId: string,
+      body: { step_id: string; case_id?: string; step_args?: Record<string, unknown>; effect?: string }
+    ) =>
+      request<{ used: boolean; step: StepRecord }>(`/sessions/${sessionId}/steps/use`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+  },
+
+  approvals: {
+    list: (status = "pending_approval") =>
+      request<{ approvals: Approval[] }>(
+        `/approvals${status ? `?status=${encodeURIComponent(status)}` : ""}`
+      ).then((r) => r.approvals ?? []),
+    approve: (id: string, reason?: string) =>
+      request<Approval>(`/approvals/${id}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason ?? "" }),
+      }),
+    deny: (id: string, reason?: string) =>
+      request<Approval>(`/approvals/${id}/deny`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason ?? "" }),
       }),
   },
 
@@ -214,6 +279,9 @@ export const api = {
         env?: Record<string, string>;
         working_dir?: string;
         timeout_seconds?: number;
+        step_id?: string;
+        case_id?: string;
+        step_args?: Record<string, unknown>;
       }
     ) =>
       request<Run>(`/sessions/${sessionId}/run`, {
@@ -231,6 +299,9 @@ export const api = {
         working_dir?: string;
         timeout_seconds?: number;
         callback_url?: string;
+        step_id?: string;
+        case_id?: string;
+        step_args?: Record<string, unknown>;
       }
     ) =>
       request<{ run_id: string; status: string; message: string }>(

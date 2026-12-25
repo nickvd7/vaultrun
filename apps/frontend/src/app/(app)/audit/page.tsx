@@ -24,10 +24,21 @@ const NS_FILTER_ACTIVE: Record<NSFilter, string> = {
   command: "bg-indigo-700 text-white",
   apikey: "bg-amber-600 text-white",
   secret: "bg-rose-700 text-white",
+  step: "bg-violet-700 text-white",
+  evidence: "bg-teal-700 text-white",
 };
 
-const NAMESPACES: NSFilter[] = ["all", "session", "file", "command", "apikey", "secret"];
-const NS_LABEL: Record<NSFilter, string> = { all: "All", session: "Session", file: "File", command: "Command", apikey: "API key", secret: "Secret" };
+const NAMESPACES: NSFilter[] = ["all", "session", "file", "command", "apikey", "secret", "step", "evidence"];
+const NS_LABEL: Record<NSFilter, string> = {
+  all: "All",
+  session: "Session",
+  file: "File",
+  command: "Command",
+  apikey: "API key",
+  secret: "Secret",
+  step: "Step",
+  evidence: "Evidence",
+};
 const PAGE_SIZE = 50;
 const EXPORT_CAP = 5000;
 

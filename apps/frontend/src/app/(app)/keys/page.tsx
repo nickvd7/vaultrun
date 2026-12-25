@@ -60,6 +60,7 @@ export default function KeysPage() {
   const [newKey, setNewKey] = useState<CreatedKey | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showRevoked, setShowRevoked] = useState(false);
 
   const load = () => {
     if (!roleReady) return;
@@ -192,7 +193,16 @@ export default function KeysPage() {
           </p>
         </div>
         {isMaster !== false && (
-          <div className="flex gap-2">
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showRevoked}
+                onChange={(e) => setShowRevoked(e.target.checked)}
+                className="rounded border-slate-600"
+              />
+              Show revoked
+            </label>
             <button
               onClick={load}
               className="flex items-center gap-1.5 px-3 py-2 text-sm text-slate-300 border border-slate-700 rounded-md hover:bg-slate-800"
@@ -342,9 +352,11 @@ export default function KeysPage() {
           <div className="p-8 text-center text-slate-300 text-sm">The key list is only visible to the master key.</div>
         ) : loading ? (
           <div className="p-8 text-center text-slate-300 text-sm" role="status">Loading…</div>
-        ) : keys.length === 0 ? (
+        ) : keys.filter((k) => showRevoked || k.active).length === 0 ? (
           <div className="p-8 text-center text-slate-300 text-sm">
-            No API keys yet. Click &ldquo;New Key&rdquo; to create one.
+            {keys.length === 0
+              ? "No API keys yet. Click “New Key” to create one."
+              : "No active keys. Enable “Show revoked” to see revoked keys."}
           </div>
         ) : (
           <table className="w-full text-sm">
@@ -361,7 +373,7 @@ export default function KeysPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/50">
-              {keys.map((k) => {
+              {keys.filter((k) => showRevoked || k.active).map((k) => {
                 const expired = k.expires_at ? isExpired(k.expires_at) : false;
                 const showExpired = k.active && expired;
                 return (

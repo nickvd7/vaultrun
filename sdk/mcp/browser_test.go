@@ -209,9 +209,11 @@ func TestBrowserNavigateClampsExcessiveTimeout(t *testing.T) {
 	srv, cleanup := newBrowserTestServer(t, cap)
 	defer cleanup()
 
+	// Use a public IP literal so ValidateURL needs no live DNS (egress proxies
+	// sometimes map example.com into RFC 2544 / private ranges and fail the test).
 	if _, err := srv.toolBrowserNavigate(context.Background(), map[string]string{
 		"session_id": "s1",
-		"url":        "https://example.com",
+		"url":        "https://1.1.1.1/",
 		"timeout":    "99999999",
 	}); err != nil {
 		t.Fatalf("navigate: %v", err)

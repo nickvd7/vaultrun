@@ -1,19 +1,37 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Shield, LayoutDashboard, Terminal, FileText, ScrollText, KeyRound, LogOut, ShieldCheck, Archive, Package, DollarSign } from "lucide-react";
+import {
+  LayoutDashboard,
+  Terminal,
+  FileText,
+  ScrollText,
+  KeyRound,
+  LogOut,
+  ShieldCheck,
+  Archive,
+  Package,
+  DollarSign,
+  ClipboardCheck,
+  BookOpen,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApiKey } from "@/components/ApiKeyGate";
 import { useOrg } from "@/components/OrgContext";
 import { APP_VERSION } from "@/lib/version";
 import { useServerInfo, isolationLabel } from "@/lib/serverInfo";
+import { api } from "@/lib/api";
+import { VaultRunLogo } from "@/components/VaultRunLogo";
+import { formatActorDisplay } from "@/lib/ssoDisplay";
 
-type NavItem = { href: string; label: string; icon: typeof Shield; masterOnly?: boolean };
+type NavItem = { href: string; label: string; icon: typeof LayoutDashboard; masterOnly?: boolean };
 
 const nav: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/sessions", label: "Sessions", icon: Terminal },
+  { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
   { href: "/snapshots", label: "Snapshots", icon: Archive },
   { href: "/artifacts", label: "Artifacts", icon: Package },
   { href: "/costs", label: "Costs", icon: DollarSign },
@@ -25,13 +43,36 @@ const nav: NavItem[] = [
 type SidebarProps = {
   mobileOpen?: boolean;
   onNavigate?: () => void;
+  onOpenGuide?: () => void;
 };
 
-export function Sidebar({ mobileOpen = false, onNavigate }: SidebarProps) {
+export function Sidebar({ mobileOpen = false, onNavigate, onOpenGuide }: SidebarProps) {
   const pathname = usePathname();
   const { apiKey, clearApiKey, isMaster, keyName, isSSO } = useApiKey();
   const { orgs, orgId, setOrgId } = useOrg();
   const info = useServerInfo();
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const actor = formatActorDisplay(keyName);
+
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      api.approvals
+        .list("pending_approval")
+        .then((rows) => {
+          if (live) setPendingApprovals(rows.length);
+        })
+        .catch(() => {
+          if (live) setPendingApprovals(0);
+        });
+    };
+    load();
+    const t = setInterval(load, 30000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [apiKey]);
 
   return (
     <aside
@@ -42,15 +83,16 @@ export function Sidebar({ mobileOpen = false, onNavigate }: SidebarProps) {
         mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
       )}
     >
-      <div className="hidden lg:flex items-center gap-2 px-4 py-5 border-b border-slate-800">
-        <Shield className="w-5 h-5 text-indigo-400" />
-        <span className="font-semibold text-slate-100 tracking-tight">VaultRun</span>
+      <div className="hidden lg:flex items-center px-4 py-5 border-b border-slate-800">
+        <VaultRunLogo size="sm" />
       </div>
       <div className="lg:hidden h-3 shrink-0" aria-hidden="true" />
 
       {orgs.length > 0 && (
         <div className="px-3 py-3 border-b border-slate-800">
-          <label htmlFor="org-select" className="block text-xs uppercase tracking-wide text-slate-300 mb-1.5">Organization</label>
+          <label htmlFor="org-select" className="block text-xs uppercase tracking-wide text-slate-300 mb-1.5">
+            Organization
+          </label>
           <select
             id="org-select"
             value={orgId ?? ""}
@@ -68,35 +110,67 @@ export function Sidebar({ mobileOpen = false, onNavigate }: SidebarProps) {
       )}
 
       <nav aria-label="Main" className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto">
-        {nav.filter((item) => !item.masterOnly || isMaster === true).map(({ href, label, icon: Icon }) => (
-          <Link
-            key={href}
-            href={href}
-            onClick={onNavigate}
-            aria-current={pathname === href || (href !== "/" && pathname.startsWith(href)) ? "page" : undefined}
-            className={cn(
-              "flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors",
-              pathname === href || (href !== "/" && pathname.startsWith(href))
-                ? "bg-indigo-900/40 text-indigo-300"
-                : "text-slate-300 hover:bg-slate-800/50 hover:text-slate-200"
-            )}
-          >
-            <Icon className="w-4 h-4 shrink-0" />
-            {label}
-          </Link>
-        ))}
+        {nav
+          .filter((item) => !item.masterOnly || isMaster === true)
+          .map(({ href, label, icon: Icon }) => {
+            const active = pathname === href || (href !== "/" && pathname.startsWith(href));
+            return (
+              <Link
+                key={href}
+                href={href}
+                onClick={onNavigate}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors",
+                  active
+                    ? "bg-indigo-900/40 text-indigo-300"
+                    : "text-slate-300 hover:bg-slate-800/50 hover:text-slate-200"
+                )}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="flex-1">{label}</span>
+                {href === "/approvals" && pendingApprovals > 0 && (
+                  <span className="min-w-[1.25rem] rounded-full bg-amber-600/90 px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">
+                    {pendingApprovals > 99 ? "99+" : pendingApprovals}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
       </nav>
 
       <div className="px-2 py-3 border-t border-slate-800 space-y-1">
         {apiKey && (
           <div className="px-3 py-1.5 text-xs text-slate-200">
-            <div className="truncate font-mono" title={keyName ?? undefined}>
-              {keyName ?? "Signed in"}
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="truncate font-mono" title={keyName ?? undefined}>
+                {actor.label}
+              </div>
+              {actor.badge && (
+                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide bg-indigo-900/50 text-indigo-200 border border-indigo-800/60">
+                  {actor.badge}
+                </span>
+              )}
             </div>
             {isMaster !== null && (
-              <div className="text-slate-300">{isMaster ? "Master key" : isSSO ? "Single sign-on" : "Standard key"}</div>
+              <div className="text-slate-300 mt-0.5">
+                {isMaster ? "Master key" : isSSO ? "Single sign-on" : "Standard key"}
+              </div>
             )}
           </div>
+        )}
+        {onOpenGuide && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenGuide();
+              onNavigate?.();
+            }}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-xs text-slate-200 hover:bg-slate-800/50 hover:text-white transition-colors"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            Guide
+          </button>
         )}
         <button
           type="button"

@@ -79,12 +79,14 @@ func (ah *AuditHandler) List(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify session"})
 			return
 		}
-		hasAccess := session.CreatedBy == actor
-		if !hasAccess && session.OrgID != nil {
+		hasAccess := false
+		if session.OrgID != nil {
 			role, roleErr := dbpkg.GetOrgMemberRole(c.Request.Context(), ah.h.db, *session.OrgID, actor)
 			if roleErr == nil && models.RoleAtLeast(role, models.OrgRoleViewer) {
 				hasAccess = true
 			}
+		} else if session.CreatedBy == actor {
+			hasAccess = true
 		}
 		if !hasAccess {
 			// Return empty list rather than 404 to avoid leaking session existence.

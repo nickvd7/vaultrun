@@ -8,10 +8,17 @@ export const metadata: Metadata = {
   },
   description:
     "Self-hosted secure sandbox runtime for AI agents. Isolated Docker sessions, MCP tools, and an HMAC-signed audit trail.",
+  icons: {
+    icon: [
+      { url: "/brand/favicon.svg", type: "image/svg+xml" },
+      { url: "/brand/favicon-32.png", type: "image/png", sizes: "32x32" },
+    ],
+    apple: [{ url: "/brand/apple-touch-icon.png", sizes: "180x180" }],
+  },
   openGraph: {
     title: "VaultRun — Secure AI Agent Runtime",
     description:
-      "Self-hosted secure sandbox runtime for AI agents. Isolated Docker sessions and a 53-tool MCP server.",
+      "Self-hosted secure sandbox runtime for AI agents. Isolated Docker sessions and a 75-tool MCP server.",
     siteName: "VaultRun",
     type: "website",
   },
@@ -19,7 +26,7 @@ export const metadata: Metadata = {
     card: "summary",
     title: "VaultRun — Secure AI Agent Runtime",
     description:
-      "Self-hosted secure sandbox runtime for AI agents. Isolated Docker sessions and a 53-tool MCP server.",
+      "Self-hosted secure sandbox runtime for AI agents. Isolated Docker sessions and a 75-tool MCP server.",
   },
 };
 

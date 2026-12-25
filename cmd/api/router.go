@@ -72,6 +72,11 @@ func newRouter(
 
 	// CORS: only allow explicitly configured origins.
 	// PATCH is needed for label updates.
+	// Empty CORS_ALLOWED_ORIGINS blocks all cross-origin browser calls (OPTIONS
+	// preflight returns 403 with no Access-Control-Allow-Origin). That breaks
+	// external approve.html pages that POST /api/v1/approval-links/... — browsers
+	// then look like "VaultRun is unreachable". Prefer serving the approval page
+	// same-origin via Caddy, or list that page's origin in CORS_ALLOWED_ORIGINS.
 	corsConfig := cors.Config{
 		AllowMethods:     []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-API-Key"},

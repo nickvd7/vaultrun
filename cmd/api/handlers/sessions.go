@@ -3,8 +3,10 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -97,10 +99,40 @@ const (
 	minMemoryLimitMB = 6
 )
 
+// decodeCreateSession rejects unknown JSON fields so typos like mode:"steps"
+// (instead of steps_only:true) cannot silently create a normal container session.
+func decodeCreateSession(body io.Reader, dest *createSessionRequest) error {
+	dec := json.NewDecoder(body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dest); err != nil {
+		var syn *json.SyntaxError
+		var typ *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &syn) || errors.As(err, &typ):
+			return err
+		case errors.Is(err, io.EOF):
+			return fmt.Errorf("request body is required")
+		case strings.HasPrefix(err.Error(), "json: unknown field"):
+			field := strings.Trim(strings.TrimPrefix(err.Error(), "json: unknown field "), `"`)
+			if field == "mode" {
+				return fmt.Errorf("unknown field %q: use steps_only:true for a session without a container (not mode)", field)
+			}
+			return fmt.Errorf("unknown field %q", field)
+		default:
+			return err
+		}
+	}
+	// Reject trailing junk after the first JSON value.
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("request body must contain a single JSON object")
+	}
+	return nil
+}
+
 // POST /api/v1/sessions
 func (sh *SessionHandler) Create(c *gin.Context) {
 	var req createSessionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := decodeCreateSession(c.Request.Body, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

@@ -1,6 +1,6 @@
 # Local Inference Action Gateway
 
-OpenAI-compatible **action plane** for local AI (Ollama, LM Studio, vLLM, llama.cpp server, …). The gateway proxies chat to your local model and executes VaultRun sandbox tools whenever the model returns `tool_calls`.
+OpenAI-compatible **action plane** for local AI (Ollama, LM Studio, vLLM, llama.cpp, SGLang), OpenAI-compatible cloud APIs (OpenAI, OpenRouter, Kimi/Moonshot, Qwen/DashScope, xAI/Grok, DeepSeek, Mistral, Groq, Together, …), and native **Anthropic** / **Google Gemini** APIs. Clients always speak OpenAI chat completions; the gateway translates when needed and executes VaultRun sandbox tools on `tool_calls`.
 
 > **Ollama denkt. VaultRun doet.**
 
@@ -10,10 +10,10 @@ This is an additive sidecar (`cmd/local`). It does **not** host models, replace 
 
 ```
 ┌──────────────────┐     ┌─────────────────────────┐     ┌─────────────────┐
-│ Open WebUI /     │────▶│ vaultrun-local gateway  │────▶│ Ollama / LM     │
-│ Continue / curl  │     │ /v1/chat/completions    │     │ Studio / vLLM   │
-└──────────────────┘     └───────────┬─────────────┘     └─────────────────┘
-                                     │ tool_calls
+│ Open WebUI /     │────▶│ vaultrun-local gateway  │────▶│ Ollama / OpenAI │
+│ Continue / curl  │     │ /v1/chat/completions    │     │ Anthropic /     │
+└──────────────────┘     └───────────┬─────────────┘     │ Gemini          │
+                                     │ tool_calls        └─────────────────┘
                                      ▼
                             ┌─────────────────┐
                             │ VaultRun API    │
@@ -24,7 +24,7 @@ This is an additive sidecar (`cmd/local`). It does **not** host models, replace 
 ## Prerequisites
 
 1. VaultRun API running (`make up && make bootstrap-key`)
-2. A local OpenAI-compatible inference server (e.g. `ollama serve`)
+2. An upstream: local OpenAI-compat server, cloud OpenAI-compat API, Anthropic, or Gemini
 3. Go 1.27+ to build the gateway
 
 ## Quickstart
@@ -40,6 +40,41 @@ export LOCAL_GATEWAY_DEFAULT_MODEL=llama3.2
 
 ./bin/vaultrun-local
 ```
+
+### Upstream examples
+
+Never put credentials in the URL — use `LOCAL_GATEWAY_UPSTREAM_API_KEY`. Provider defaults to `auto` (detects Anthropic / Gemini hosts; everything else uses the OpenAI-compatible client).
+
+| Upstream | `LOCAL_GATEWAY_UPSTREAM_URL` | Key header | Notes |
+|----------|------------------------------|------------|-------|
+| Ollama / LM Studio / vLLM / llama.cpp / SGLang | `http://127.0.0.1:11434` | *(none)* | Local, unauthenticated |
+| OpenAI | `https://api.openai.com/v1` | Bearer | `provider=openai` |
+| OpenRouter | `https://openrouter.ai/api/v1` | Bearer | |
+| Kimi / Moonshot | `https://api.moonshot.ai/v1` | Bearer | |
+| Qwen / DashScope | `https://dashscope-intl.aliyuncs.com/compatible-mode` | Bearer | Path prefix kept |
+| xAI / Grok | `https://api.x.ai/v1` | Bearer | |
+| Anthropic (Claude) | `https://api.anthropic.com` | `x-api-key` | Native Messages API (`auto` or `anthropic`) |
+| Google Gemini | `https://generativelanguage.googleapis.com` | `x-goog-api-key` | Native generateContent (`auto` or `gemini`) |
+
+```bash
+# OpenAI-compatible cloud
+export LOCAL_GATEWAY_UPSTREAM_URL=https://api.moonshot.ai/v1
+export LOCAL_GATEWAY_UPSTREAM_API_KEY=sk-...
+
+# Anthropic Claude (native)
+export LOCAL_GATEWAY_UPSTREAM_URL=https://api.anthropic.com
+export LOCAL_GATEWAY_UPSTREAM_API_KEY=sk-ant-...
+export LOCAL_GATEWAY_UPSTREAM_PROVIDER=anthropic   # optional; auto detects api.anthropic.com
+export LOCAL_GATEWAY_DEFAULT_MODEL=claude-sonnet-4-20250514
+
+# Google Gemini (native)
+export LOCAL_GATEWAY_UPSTREAM_URL=https://generativelanguage.googleapis.com
+export LOCAL_GATEWAY_UPSTREAM_API_KEY=AIza...
+export LOCAL_GATEWAY_UPSTREAM_PROVIDER=gemini      # optional; auto detects generativelanguage.googleapis.com
+export LOCAL_GATEWAY_DEFAULT_MODEL=gemini-2.0-flash
+```
+
+Gemini’s OpenAI-compat path (`…/openai`) stays on the OpenAI client when `provider=auto`.
 
 Point any OpenAI-compatible client at `http://localhost:8091/v1` with bearer token `LOCAL_GATEWAY_AUTH_TOKEN`.
 
@@ -78,7 +113,9 @@ Auto-created sessions use `LOCAL_GATEWAY_DEFAULT_IMAGE` (default `python:3.12-sl
 | `LOCAL_GATEWAY_AUTH_TOKEN` | *(required)* | Bearer token (≥16 chars) |
 | `VAULTRUN_BASE_URL` | *(required)* | VaultRun API base URL |
 | `VAULTRUN_API_KEY` | *(required)* | VaultRun API key (`vr_…`) |
-| `LOCAL_GATEWAY_UPSTREAM_URL` | `http://127.0.0.1:11434` | OpenAI-compat upstream (operator-only; never from request body) |
+| `LOCAL_GATEWAY_UPSTREAM_URL` | `http://127.0.0.1:11434` | Upstream base URL (operator-only; never from request body). OpenAI path joining keeps prefixes and avoids `/v1/v1`; Anthropic uses `/v1/messages`; Gemini uses `/v1beta/models/<model>:generateContent` |
+| `LOCAL_GATEWAY_UPSTREAM_API_KEY` | — | Optional API key for cloud upstreams (OpenAI Bearer, Anthropic `x-api-key`, Gemini `x-goog-api-key`). Omit for local unauthenticated servers. Never logged or printed |
+| `LOCAL_GATEWAY_UPSTREAM_PROVIDER` | `auto` | `auto`, `openai`, `anthropic`, or `gemini`. `auto` maps `*.anthropic.com` → anthropic, `generativelanguage.googleapis.com` (non-`/openai` path) → gemini, else openai |
 | `LOCAL_GATEWAY_PORT` | `127.0.0.1:8091` | Listen address (loopback by default; set `:8091` only if LAN bind is intentional) |
 | `LOCAL_GATEWAY_DEFAULT_MODEL` | — | Used when client omits `model` and no profile is set |
 | `LOCAL_GATEWAY_PROFILE` | — | `budget`, `balanced` or `quality` when the client omits `model` |
@@ -124,6 +161,7 @@ See [`examples/local-gateway/`](../examples/local-gateway/) for Open WebUI, Cont
 - Rate limit runs **before** auth (brute-force resistant)
 - `X-Forwarded-For` is **not** trusted by default
 - Upstream URL is **config-only** (clients cannot redirect inference)
+- Upstream API keys use `LOCAL_GATEWAY_UPSTREAM_API_KEY` only — URL userinfo is rejected; Gemini keys stay in headers (not query strings); the key is never logged
 - Upstream redirects are never followed
 - Streaming: tool rounds buffered; only the final answer is SSE-streamed
 - Workspace paths sanitized against traversal; tool JSON rejects unknown fields

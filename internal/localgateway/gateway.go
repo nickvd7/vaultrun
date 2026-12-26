@@ -49,7 +49,7 @@ func (g *Gateway) WithMissions(m MissionAPI) *Gateway {
 func NewFromConfig(cfg Config) *Gateway {
 	vr := vaultrun.New(cfg.VaultRunBaseURL, cfg.VaultRunAPIKey)
 	vr.SetActingUserClaim(cfg.ActingUserClaim)
-	up := NewHTTPUpstream(cfg.UpstreamURL, cfg.UpstreamTimeout)
+	up := NewUpstream(cfg)
 	g := New(cfg, vr, up)
 	if cfg.CaptureMissions {
 		g.WithMissions(newHTTPMissionAPI(cfg.VaultRunBaseURL, cfg.VaultRunAPIKey))

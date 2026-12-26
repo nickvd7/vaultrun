@@ -17,25 +17,53 @@ type ChatUpstream interface {
 	ListModels(ctx context.Context) (*ModelsResponse, error)
 }
 
-// HTTPUpstream is the default HTTP client for Ollama / LM Studio / vLLM.
+// HTTPUpstream is the default HTTP client for Ollama / LM Studio / vLLM and
+// OpenAI-compatible cloud APIs (OpenRouter, Moonshot, DashScope, …).
 type HTTPUpstream struct {
 	baseURL    string
+	apiKey     string // optional Bearer; never logged
 	httpClient *http.Client
 }
 
 // NewHTTPUpstream builds an upstream client. The baseURL is operator-configured
 // only (validated at config load). Private/loopback destinations are allowed.
-func NewHTTPUpstream(baseURL string, timeout time.Duration) *HTTPUpstream {
+// apiKey, when non-empty, is sent as Authorization: Bearer on every request.
+func NewHTTPUpstream(baseURL string, timeout time.Duration, apiKey string) *HTTPUpstream {
 	return &HTTPUpstream{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		httpClient: &http.Client{
-			Timeout: timeout,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				// Never follow redirects — prevents credential/tool leakage to
-				// an unexpected host if the upstream misbehaves.
-				return http.ErrUseLastResponse
-			},
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		apiKey:     strings.TrimSpace(apiKey),
+		httpClient: newUpstreamHTTPClient(timeout),
+	}
+}
+
+func newUpstreamHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// Never follow redirects — prevents credential/tool leakage to
+			// an unexpected host if the upstream misbehaves.
+			return http.ErrUseLastResponse
 		},
+	}
+}
+
+// joinUpstreamPath builds an OpenAI-compat endpoint under baseURL.
+//
+//	http://127.0.0.1:11434              + chat/completions → …/v1/chat/completions
+//	https://example.com/compatible-mode + chat/completions → …/compatible-mode/v1/chat/completions
+//	https://api.moonshot.ai/v1          + chat/completions → …/v1/chat/completions  (no /v1/v1)
+func joinUpstreamPath(baseURL, rel string) string {
+	base := strings.TrimRight(baseURL, "/")
+	rel = strings.TrimLeft(rel, "/")
+	if strings.HasSuffix(base, "/v1") {
+		return base + "/" + rel
+	}
+	return base + "/v1/" + rel
+}
+
+func (u *HTTPUpstream) setAuth(req *http.Request) {
+	if u.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+u.apiKey)
 	}
 }
 
@@ -45,12 +73,13 @@ func (u *HTTPUpstream) ChatCompletions(ctx context.Context, req ChatRequest) (*C
 	if err != nil {
 		return nil, fmt.Errorf("marshal upstream request: %w", err)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamPath(u.baseURL, "chat/completions"), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
+	u.setAuth(httpReq)
 
 	resp, err := u.httpClient.Do(httpReq)
 	if err != nil {
@@ -74,10 +103,11 @@ func (u *HTTPUpstream) ChatCompletions(ctx context.Context, req ChatRequest) (*C
 
 // ListModels GETs /v1/models when the upstream supports it.
 func (u *HTTPUpstream) ListModels(ctx context.Context) (*ModelsResponse, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.baseURL+"/v1/models", nil)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, joinUpstreamPath(u.baseURL, "models"), nil)
 	if err != nil {
 		return nil, err
 	}
+	u.setAuth(httpReq)
 	resp, err := u.httpClient.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("upstream models request failed: %w", err)

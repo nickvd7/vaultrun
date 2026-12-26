@@ -1,6 +1,7 @@
-// VaultRun Local Gateway — OpenAI-compatible action plane for local inference.
+// VaultRun Local Gateway — OpenAI-compatible action plane for local/cloud
+// inference (Ollama, OpenAI-compat APIs, Anthropic, Gemini).
 //
-// Proxies /v1/chat/completions to Ollama / LM Studio / vLLM and executes
+// Proxies /v1/chat/completions to the configured upstream and executes
 // VaultRun sandbox tools whenever the model returns tool_calls.
 //
 // Usage:
@@ -10,6 +11,10 @@
 //	VAULTRUN_API_KEY=vr_... \
 //	LOCAL_GATEWAY_UPSTREAM_URL=http://127.0.0.1:11434 \
 //	./vaultrun-local
+//
+// Cloud: set LOCAL_GATEWAY_UPSTREAM_URL + LOCAL_GATEWAY_UPSTREAM_API_KEY
+// (never put secrets in the URL). Optional LOCAL_GATEWAY_UPSTREAM_PROVIDER=
+// auto|openai|anthropic|gemini.
 //
 // See docs/local-gateway.md.
 package main
@@ -54,8 +59,10 @@ func main() {
 				"prefer LOCAL_GATEWAY_PORT=127.0.0.1:8091 unless intentional",
 				"addr", cfg.ListenAddr)
 		}
+		provider, _ := localgateway.ResolveProvider(cfg.UpstreamProvider, cfg.UpstreamURL)
 		slog.Info("local-gateway: listening",
 			"addr", cfg.ListenAddr,
+			"provider", provider,
 			"upstream", cfg.UpstreamURL,
 			"vaultrun", cfg.VaultRunBaseURL,
 		)

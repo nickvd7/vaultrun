@@ -58,6 +58,13 @@ export interface StepRecord {
   used_by?: string;
 }
 
+export interface ImpactPreview {
+  risk_level: "low" | "medium" | "high" | string;
+  summary: string;
+  affected_targets: string[];
+  reversible: boolean | "unknown" | string;
+}
+
 export interface Approval {
   id: string;
   session_id: string;
@@ -65,15 +72,18 @@ export interface Approval {
   case_id: string;
   activity: string;
   args?: unknown;
+  args_digest?: string;
   status: "pending_approval" | "approved" | "denied" | "aborted" | string;
   requested_by: string;
   decided_by?: string;
   reason?: string;
+  reason_code?: string;
   snapshot_id?: string;
   token_expires_at?: string;
   created_at: string;
   decided_at?: string;
   consumed_at?: string;
+  impact_preview?: ImpactPreview;
 }
 
 export interface Run {
@@ -205,6 +215,7 @@ export interface PolicyEvalResult {
   allowed: boolean;
   type: string;
   reason?: string;
+  reason_code?: string;
 }
 
 export interface RegressionCaseSummary {
@@ -223,6 +234,7 @@ export interface PolicyDiff {
   was: string;
   now: string;
   reason?: string;
+  reason_code?: string;
 }
 
 export interface PolicySimulateResult {

@@ -10,8 +10,9 @@ import (
 
 // Decision is the outcome of a policy evaluation.
 type Decision struct {
-	Allowed bool
-	Reason  string
+	Allowed    bool   `json:"allowed"`
+	Reason     string `json:"reason,omitempty"`
+	ReasonCode string `json:"reason_code,omitempty"`
 }
 
 // Hook is the extension point for policy enforcement.
@@ -26,20 +27,20 @@ type Hook interface {
 type AllowAll struct{}
 
 func (AllowAll) EvalCommand(_ context.Context, _ uuid.UUID, _ string, _ []string) Decision {
-	return Decision{Allowed: true}
+	return Decision{Allowed: true, ReasonCode: ReasonExplicitAllow}.Annotate()
 }
 
 func (AllowAll) EvalFileAccess(_ context.Context, _ uuid.UUID, _ string, _ bool) Decision {
-	return Decision{Allowed: true}
+	return Decision{Allowed: true, ReasonCode: ReasonExplicitAllow}.Annotate()
 }
 
 // DenyAll rejects every request with the given reason. Useful for tests.
 type DenyAll struct{ Reason string }
 
 func (d DenyAll) EvalCommand(_ context.Context, _ uuid.UUID, _ string, _ []string) Decision {
-	return Decision{Allowed: false, Reason: d.Reason}
+	return Decision{Allowed: false, Reason: d.Reason, ReasonCode: ReasonExplicitDeny}.Annotate()
 }
 
 func (d DenyAll) EvalFileAccess(_ context.Context, _ uuid.UUID, _ string, _ bool) Decision {
-	return Decision{Allowed: false, Reason: d.Reason}
+	return Decision{Allowed: false, Reason: d.Reason, ReasonCode: ReasonExplicitDeny}.Annotate()
 }

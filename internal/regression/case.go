@@ -45,13 +45,14 @@ type CaseStep struct {
 // Diff is one command whose decision under the current policy differs from
 // the decision recorded when the case was saved.
 type Diff struct {
-	SessionID string   `json:"session_id"`
-	CaseName  string   `json:"case_name,omitempty"`
-	Command   string   `json:"command"`
-	Args      []string `json:"args"`
-	Was       string   `json:"was"`
-	Now       string   `json:"now"`
-	Reason    string   `json:"reason,omitempty"`
+	SessionID  string   `json:"session_id"`
+	CaseName   string   `json:"case_name,omitempty"`
+	Command    string   `json:"command"`
+	Args       []string `json:"args"`
+	Was        string   `json:"was"`
+	Now        string   `json:"now"`
+	Reason     string   `json:"reason,omitempty"`
+	ReasonCode string   `json:"reason_code,omitempty"`
 }
 
 // Result is the outcome of simulating the current command policy.
@@ -82,19 +83,20 @@ func Simulate(ctx context.Context, hook policy.Hook, cases []Case) Result {
 		sessionID, _ := uuid.Parse(c.SessionID)
 		for _, run := range c.Runs {
 			out.Checked++
-			d := hook.EvalCommand(ctx, sessionID, run.Command, run.Args)
+			d := hook.EvalCommand(ctx, sessionID, run.Command, run.Args).Annotate()
 			if d.Allowed == run.RecordedAllowed {
 				continue
 			}
 			out.Changed++
 			out.Diffs = append(out.Diffs, Diff{
-				SessionID: c.SessionID,
-				CaseName:  c.Name,
-				Command:   run.Command,
-				Args:      run.Args,
-				Was:       decisionWord(run.RecordedAllowed),
-				Now:       decisionWord(d.Allowed),
-				Reason:    d.Reason,
+				SessionID:  c.SessionID,
+				CaseName:   c.Name,
+				Command:    run.Command,
+				Args:       run.Args,
+				Was:        decisionWord(run.RecordedAllowed),
+				Now:        decisionWord(d.Allowed),
+				Reason:     d.Reason,
+				ReasonCode: d.ReasonCode,
 			})
 		}
 	}

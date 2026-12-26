@@ -110,8 +110,10 @@ reads "not allowed" and does not act. `approval_required` is ignored when
 `allowed` is `true`.
 
 VaultRun then opens an approval in its own queue, snapshots the workspace and
-pauses the container, so a waiting sandbox does not keep using CPU. The agent
-declares the same step again after a person decides:
+pauses the container, so a waiting sandbox does not keep using CPU. Listed
+approvals include a computed `impact_preview` (risk level, summary, redacted
+targets) and a stable `reason_code` — see [policy-compare.md](policy-compare.md).
+The agent declares the same step again after a person decides:
 
 - `POST /api/v1/approvals/:id/approve` or `/deny` with an API key. The key that
   declared the step cannot decide it. The master key can.
@@ -150,6 +152,7 @@ Response:
   "allowed": false,
   "approval_required": false,
   "reason": "pay out needs approval first",
+  "reason_code": "policy.explicit_deny",
   "details": {"allowedNext": ["approve payout"]},
   "case_id": "claim-42",
   "history": ["register claim", "assess claim"],

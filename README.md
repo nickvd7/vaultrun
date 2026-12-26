@@ -319,6 +319,7 @@ export VAULTRUN_API_KEY=vr_...
 
 vaultrun doctor                  # read-only self-test (config, API, TLS, Docker, …)
 vaultrun doctor --json           # machine-readable checklist + summary
+vaultrun policy compare -f compare.json   # baseline vs candidate over scenarios
 vaultrun session create --image python:3.12-slim --cpu 0.5 --mem 256
 vaultrun session list
 vaultrun file upload <session-id> ./script.py
@@ -328,6 +329,8 @@ vaultrun session delete <id>
 ```
 
 `vaultrun doctor` never prints API keys, DSN passwords, or tokens. Exit `0` when no checks `FAIL` (warnings/skips are OK); exit `1` when any check fails.
+
+Policy governance helpers (compare, stable `reason_code`s, approval impact previews) are documented in [docs/features/policy-compare.md](docs/features/policy-compare.md).
 
 ## Python SDK
 

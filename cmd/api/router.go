@@ -424,6 +424,7 @@ func newRouter(
 	authGroup.POST("/policy/eval", masterMW, polH.Eval)
 	authGroup.GET("/regression-cases", masterMW, regH.ListCases)
 	authGroup.POST("/policies/simulate", masterMW, regH.Simulate)
+	authGroup.POST("/policies/compare", masterMW, polH.Compare)
 
 	// Docker management endpoints — image operations are master-key only;
 	// per-session stats/logs use the normal session-access check.

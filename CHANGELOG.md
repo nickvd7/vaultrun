@@ -8,6 +8,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- **Policy comparison.** `POST /api/v1/policies/compare` and `vaultrun policy compare` evaluate the same scenarios under a baseline and a candidate policy (`use_current`, `mode`, or `rego`). Response includes per-scenario diffs and overall / per-group deltas (`newly_blocked`, `newly_allowed`, …). See [docs/features/policy-compare.md](docs/features/policy-compare.md).
+- **Stable `reason_code` values.** Policy eval, simulate diffs, compare outcomes, step decisions, and approval responses carry additive machine-readable codes (`policy.explicit_allow`, `policy.default_deny`, `approval.rejected`, …) next to human `reason` strings.
+- **Pre-approval impact preview.** Pending approvals include a computed `impact_preview` (`risk_level`, `summary`, redacted `affected_targets`, `reversible`). The dashboard Approvals queue shows it next to the args digest and snapshot.
 - **`vaultrun doctor`.** Read-only self-test for CLI config, `GET /health`, `/auth/providers`, TLS certificate expiry, local Docker/runtimes, optional `DATABASE_URL` / Redis TCP reachability, edition/license hints, and optional Flowd/`flowctl` when the MCP bridge is enabled. Supports `--json` and `--insecure`. Never prints API keys or DSN passwords. Exit `1` only when a check `FAIL`s.
 - **Tool search stays closed.** `MCP_META_TOOLS=true` lists only `search_tools` and `call_tool`. The other tools stay callable through `call_tool`. Off by default, the full catalog is listed as before.
 - **Routing profiles.** The local gateway maps `budget`, `balanced` and `quality` to `LOCAL_GATEWAY_MODEL_BUDGET`, `LOCAL_GATEWAY_MODEL_BALANCED` and `LOCAL_GATEWAY_MODEL_QUALITY`.

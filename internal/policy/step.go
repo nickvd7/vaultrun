@@ -52,6 +52,7 @@ type StepDecision struct {
 	Allowed          bool            `json:"allowed"`
 	ApprovalRequired bool            `json:"approval_required,omitempty"`
 	Reason           string          `json:"reason,omitempty"`
+	ReasonCode       string          `json:"reason_code,omitempty"`
 	Details          json.RawMessage `json:"details,omitempty"`
 }
 
@@ -65,7 +66,7 @@ type StepHook interface {
 type AllowAllSteps struct{}
 
 func (AllowAllSteps) EvalStep(_ context.Context, _ StepInput) StepDecision {
-	return StepDecision{Allowed: true}
+	return StepDecision{Allowed: true, ReasonCode: ReasonExplicitAllow}.Annotate()
 }
 
 // Webhook signature headers. The signature is
@@ -254,7 +255,7 @@ func (w *WebhookStepHook) EvalStep(ctx context.Context, in StepInput) StepDecisi
 			d.Reason = "waiting for approval by a person"
 		}
 	}
-	return d
+	return d.Annotate()
 }
 
 const maxReasonBytes = 500
@@ -273,7 +274,9 @@ func cleanReason(r string) string {
 	return r[:cut]
 }
 
-func deny(reason string) StepDecision { return StepDecision{Allowed: false, Reason: reason} }
+func deny(reason string) StepDecision {
+	return StepDecision{Allowed: false, Reason: reason}.Annotate()
+}
 
 func isTimeout(err error) bool {
 	var t interface{ Timeout() bool }

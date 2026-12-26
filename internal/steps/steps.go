@@ -52,6 +52,7 @@ type Record struct {
 	// ApprovalRequired: not allowed yet, waiting for a person (never with Allowed).
 	ApprovalRequired bool            `db:"approval_required" json:"approval_required,omitempty"`
 	Reason           string          `db:"reason" json:"reason,omitempty"`
+	ReasonCode       string          `db:"-" json:"reason_code,omitempty"`
 	Details          json.RawMessage `db:"details" json:"details,omitempty"`
 	Actor            string          `db:"actor" json:"actor,omitempty"`
 	CreatedAt        time.Time       `db:"created_at" json:"created_at"`
@@ -160,6 +161,7 @@ func (s *Service) Declare(ctx context.Context, d Declaration) (*Result, error) {
 		}
 		if len(history) >= MaxHistory {
 			r.Reason = "case has too many steps"
+			r.ReasonCode = policy.ReasonExplicitDeny
 			return r, nil
 		}
 		dec := s.hook.EvalStep(ctx, policy.StepInput{
@@ -169,8 +171,8 @@ func (s *Service) Declare(ctx context.Context, d Declaration) (*Result, error) {
 			History:   append([]string{}, history...),
 			Args:      d.Args,
 			Actor:     d.Actor,
-		})
-		r.Allowed, r.Reason, r.Details = dec.Allowed, dec.Reason, dec.Details
+		}).Annotate()
+		r.Allowed, r.Reason, r.ReasonCode, r.Details = dec.Allowed, dec.Reason, dec.ReasonCode, dec.Details
 		r.ApprovalRequired = dec.ApprovalRequired && !dec.Allowed
 		return r, nil
 	})

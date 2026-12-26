@@ -317,7 +317,7 @@ Full OpenAPI spec: [docs/openapi.yaml](docs/openapi.yaml)
 export VAULTRUN_API_URL=http://localhost:8080
 export VAULTRUN_API_KEY=vr_...
 
-vaultrun doctor                  # read-only self-test (config, API, TLS, Docker, …)
+vaultrun doctor                  # read-only self-test (config, API key, DB/Redis, TLS, …)
 vaultrun doctor --json           # machine-readable checklist + summary
 vaultrun policy compare -f compare.json   # baseline vs candidate over scenarios
 vaultrun session create --image python:3.12-slim --cpu 0.5 --mem 256

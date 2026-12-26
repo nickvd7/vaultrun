@@ -271,6 +271,11 @@ arriving. On HTTPS the cookie is `SameSite=None; Secure` as well. `None`
 without `Secure` is discarded, which is why plain HTTP uses Lax and the
 server-side record.
 
+Browsers also send `Origin: <IdP-origin>` on that POST. VaultRun skips global
+CORS origin rejection for `POST /auth/saml/acs` only — do **not** add the IdP
+origin to `CORS_ALLOWED_ORIGINS` (that would also grant the IdP CORS access to
+`/api/v1/*`). Assertion validation stays in the SAML stack.
+
 OIDC discovery, the token exchange, JWKS fetches and a SAML metadata URL
 are HTTPS only. Redirects are not followed, the body stops at 1 MiB, the
 request stops at 15 seconds, and a private, link-local or metadata address

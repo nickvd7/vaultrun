@@ -139,8 +139,8 @@ SSO_SESSION_SECRET=$(openssl rand -hex 32)
 
 # SAML 2.0 — Okta, AD FS, OneLogin, …
 SAML_IDP_METADATA_URL=https://idp.example.com/metadata
-SAML_SP_CERT_FILE=./certs/sp.crt
-SAML_SP_KEY_FILE=./certs/sp.key
+SAML_CERT_FILE=./certs/sp.crt
+SAML_KEY_FILE=./certs/sp.key
 
 # → /auth/oidc/login or /auth/saml/login`;
 

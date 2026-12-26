@@ -80,6 +80,12 @@ func newRouter(
 	// external approve.html pages that POST /api/v1/approval-links/... — browsers
 	// then look like "VaultRun is unreachable". Prefer serving the approval page
 	// same-origin via Caddy, or list that page's origin in CORS_ALLOWED_ORIGINS.
+	//
+	// SAML ACS is exempt: a real browser SAML HTTP-POST binding sends
+	// Origin: <IdP-origin> on POST /auth/saml/acs. That IdP origin must not be
+	// listed in CORS_ALLOWED_ORIGINS (doing so would also grant the IdP CORS
+	// read access to /api/v1/*). Skip CORS origin rejection for ACS only; the
+	// SAML stack validates the assertion itself.
 	corsConfig := cors.Config{
 		AllowMethods:     []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-API-Key"},
@@ -92,7 +98,14 @@ func newRouter(
 	} else {
 		corsConfig.AllowOriginFunc = func(origin string) bool { return false }
 	}
-	r.Use(cors.New(corsConfig))
+	corsMW := cors.New(corsConfig)
+	r.Use(func(c *gin.Context) {
+		if c.Request.URL.Path == "/auth/saml/acs" {
+			c.Next()
+			return
+		}
+		corsMW(c)
+	})
 
 	// Security response headers
 	r.Use(func(c *gin.Context) {

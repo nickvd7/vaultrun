@@ -340,7 +340,7 @@ SAML_KEY_FILE=/path/to/saml.key
 |---|---|
 | `GET /auth/saml/metadata` | SP metadata XML — give this URL to your IdP during setup |
 | `GET /auth/saml/login` | Redirects browser to IdP SSO URL |
-| `POST /auth/saml/acs` | Assertion Consumer Service — receives the IdP's assertion after login |
+| `POST /auth/saml/acs` | Assertion Consumer Service — receives the IdP's assertion after login. Exempt from global CORS origin rejection so the IdP origin need not be listed in `CORS_ALLOWED_ORIGINS`. |
 
 ---
 

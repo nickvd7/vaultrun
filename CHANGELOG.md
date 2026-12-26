@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **SAML ACS no longer blocked by CORS.** `POST /auth/saml/acs` is exempt from global CORS origin rejection so a browser SAML HTTP-POST from the IdP works without listing the IdP in `CORS_ALLOWED_ORIGINS` (which would also open `/api/v1/*` to that origin). Other routes still enforce `CORS_ALLOWED_ORIGINS`.
+- **Dashboard SSO snippet env names.** Landing-page SAML example now documents `SAML_CERT_FILE` / `SAML_KEY_FILE` (matching `internal/config`), not the incorrect `SAML_SP_*` names.
+
 ### Added
 - **Policy comparison.** `POST /api/v1/policies/compare` and `vaultrun policy compare` evaluate the same scenarios under a baseline and a candidate policy (`use_current`, `mode`, or `rego`). Response includes per-scenario diffs and overall / per-group deltas (`newly_blocked`, `newly_allowed`, …). See [docs/features/policy-compare.md](docs/features/policy-compare.md).
 - **Stable `reason_code` values.** Policy eval, simulate diffs, compare outcomes, step decisions, and approval responses carry additive machine-readable codes (`policy.explicit_allow`, `policy.default_deny`, `approval.rejected`, …) next to human `reason` strings.

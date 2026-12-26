@@ -1,6 +1,9 @@
 package localgateway
 
 import (
+	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +59,45 @@ func TestConfigBounds(t *testing.T) {
 	cfg.UpstreamTimeout = 100 * time.Millisecond
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected upstream timeout lower bound")
+	}
+}
+
+func TestLoadConfigUpstreamAPIKeyTrimmed(t *testing.T) {
+	t.Setenv("LOCAL_GATEWAY_AUTH_TOKEN", "test-token-16chars")
+	t.Setenv("VAULTRUN_BASE_URL", "http://127.0.0.1:8080")
+	t.Setenv("VAULTRUN_API_KEY", "vr_test")
+	t.Setenv("LOCAL_GATEWAY_UPSTREAM_URL", "https://api.moonshot.ai/v1")
+	t.Setenv("LOCAL_GATEWAY_UPSTREAM_API_KEY", "  sk-cloud-key  ")
+	// Clear optional vars that might leak from the environment.
+	for _, k := range []string{
+		"LOCAL_GATEWAY_PORT", "LOCAL_GATEWAY_DEFAULT_MODEL", "LOCAL_GATEWAY_PROFILE",
+		"LOCAL_GATEWAY_MODEL_BUDGET", "LOCAL_GATEWAY_MODEL_BALANCED", "LOCAL_GATEWAY_MODEL_QUALITY",
+		"LOCAL_GATEWAY_ACTING_USER_CLAIM", "LOCAL_GATEWAY_VAULTRUN_KEY",
+	} {
+		_ = os.Unsetenv(k)
+	}
+
+	cfg, err := LoadConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UpstreamAPIKey != "sk-cloud-key" {
+		t.Fatalf("UpstreamAPIKey=%q, want trimmed key", cfg.UpstreamAPIKey)
+	}
+}
+
+func TestUpstreamAPIKeyNotInJSON(t *testing.T) {
+	cfg := testConfig()
+	cfg.UpstreamAPIKey = "sk-must-not-serialize"
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "sk-must-not-serialize") {
+		t.Fatalf("UpstreamAPIKey leaked in JSON: %s", raw)
+	}
+	if strings.Contains(string(raw), "UpstreamAPIKey") {
+		t.Fatalf("UpstreamAPIKey field name present in JSON: %s", raw)
 	}
 }
 

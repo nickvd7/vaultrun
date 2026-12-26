@@ -1,7 +1,7 @@
 // Package localgateway implements an OpenAI-compatible action gateway for local
-// inference engines (Ollama, LM Studio, vLLM, …). It proxies chat completions to
-// an operator-configured upstream and executes VaultRun sandbox tools for any
-// tool_calls the model returns.
+// and cloud inference (Ollama, OpenAI-compat APIs, Anthropic, Gemini). It proxies
+// chat completions to an operator-configured upstream and executes VaultRun
+// sandbox tools for any tool_calls the model returns.
 package localgateway
 
 import (
@@ -20,9 +20,17 @@ type Config struct {
 	ListenAddr string
 	// AuthToken is the required Bearer token for /v1/* (required, min 16 chars).
 	AuthToken string
-	// UpstreamURL is the OpenAI-compatible base URL (e.g. http://127.0.0.1:11434).
-	// Only operator-configured; never taken from request bodies.
+	// UpstreamURL is the OpenAI-compatible base URL (e.g. http://127.0.0.1:11434
+	// or https://api.moonshot.ai/v1). Only operator-configured; never taken from
+	// request bodies. May be a root host or a path-prefixed cloud base URL.
 	UpstreamURL string
+	// UpstreamAPIKey is an optional API key for cloud upstreams (OpenAI Bearer,
+	// Anthropic x-api-key, Gemini x-goog-api-key). Empty for local unauthenticated
+	// servers (Ollama, LM Studio). Never logged or serialized.
+	UpstreamAPIKey string `json:"-"`
+	// UpstreamProvider selects the wire protocol: auto (default), openai,
+	// anthropic, or gemini. auto detects Anthropic/Gemini hosts from UpstreamURL.
+	UpstreamProvider string
 	// UpstreamTimeout bounds a single upstream chat request.
 	UpstreamTimeout time.Duration
 	// VaultRunBaseURL and VaultRunAPIKey authenticate to the VaultRun API.
@@ -68,6 +76,8 @@ func LoadConfigFromEnv() (Config, error) {
 		ListenAddr:           envOr("LOCAL_GATEWAY_PORT", "127.0.0.1:8091"),
 		AuthToken:            os.Getenv("LOCAL_GATEWAY_AUTH_TOKEN"),
 		UpstreamURL:          strings.TrimRight(envOr("LOCAL_GATEWAY_UPSTREAM_URL", "http://127.0.0.1:11434"), "/"),
+		UpstreamAPIKey:       strings.TrimSpace(os.Getenv("LOCAL_GATEWAY_UPSTREAM_API_KEY")),
+		UpstreamProvider:     strings.TrimSpace(envOr("LOCAL_GATEWAY_UPSTREAM_PROVIDER", ProviderAuto)),
 		UpstreamTimeout:      time.Duration(envInt("LOCAL_GATEWAY_UPSTREAM_TIMEOUT_SEC", 120)) * time.Second,
 		VaultRunBaseURL:      strings.TrimRight(os.Getenv("VAULTRUN_BASE_URL"), "/"),
 		VaultRunAPIKey:       firstNonEmpty(os.Getenv("VAULTRUN_API_KEY"), os.Getenv("LOCAL_GATEWAY_VAULTRUN_KEY")),
@@ -148,6 +158,9 @@ func (c Config) Validate() error {
 	if err := validateUpstreamURL(c.UpstreamURL); err != nil {
 		return fmt.Errorf("LOCAL_GATEWAY_UPSTREAM_URL: %w", err)
 	}
+	if _, err := ResolveProvider(c.UpstreamProvider, c.UpstreamURL); err != nil {
+		return err
+	}
 	if c.MaxToolLoops < 1 || c.MaxToolLoops > 32 {
 		return fmt.Errorf("LOCAL_GATEWAY_MAX_TOOL_LOOPS must be between 1 and 32")
 	}
@@ -195,7 +208,7 @@ func validateUpstreamURL(raw string) error {
 	if host == "" {
 		return fmt.Errorf("missing host")
 	}
-	// Reject credentials in the URL — use a dedicated proxy if auth is needed.
+	// Reject credentials in the URL — set LOCAL_GATEWAY_UPSTREAM_API_KEY instead.
 	if u.User != nil {
 		return fmt.Errorf("userinfo in upstream URL is not allowed")
 	}

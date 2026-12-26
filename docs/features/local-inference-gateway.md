@@ -6,7 +6,7 @@
 
 ## Summary
 
-Additive OpenAI-compatible HTTP gateway that sits between local inference (Ollama, LM Studio, vLLM, …) and the VaultRun API. The model thinks; VaultRun sandboxes do.
+Additive OpenAI-compatible HTTP gateway that sits between an upstream model and the VaultRun API. Upstream may be OpenAI-compatible (Ollama / LM Studio / vLLM / OpenRouter / Moonshot / … via optional `LOCAL_GATEWAY_UPSTREAM_API_KEY`) or native Anthropic / Gemini (`LOCAL_GATEWAY_UPSTREAM_PROVIDER=auto|openai|anthropic|gemini`). The model thinks; VaultRun sandboxes do.
 
 ## Scope (v1)
 

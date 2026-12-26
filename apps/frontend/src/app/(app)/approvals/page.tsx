@@ -9,7 +9,60 @@ import { Notice } from "@/components/ui/Notice";
 import { useToast } from "@/components/ui/Toast";
 import { Time } from "@/components/ui/Time";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import type { Approval } from "@/types";
+import type { Approval, ImpactPreview } from "@/types";
+
+function riskClass(level: string | undefined) {
+  switch (level) {
+    case "high":
+      return "text-red-300 border-red-800/60 bg-red-950/40";
+    case "medium":
+      return "text-amber-200 border-amber-800/50 bg-amber-950/30";
+    default:
+      return "text-emerald-200 border-emerald-800/50 bg-emerald-950/30";
+  }
+}
+
+function reversibleLabel(value: ImpactPreview["reversible"]) {
+  if (value === true) return "reversible";
+  if (value === false) return "not reversible";
+  return "reversibility unknown";
+}
+
+function ImpactBlock({ preview, digest, snapshotId }: { preview?: ImpactPreview; digest?: string; snapshotId?: string }) {
+  if (!preview && !digest && !snapshotId) return null;
+  return (
+    <div className="mt-2 space-y-1.5 text-xs text-slate-300">
+      {preview && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/40 p-2.5 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`inline-flex px-1.5 py-0.5 rounded border uppercase tracking-wide ${riskClass(preview.risk_level)}`}>
+              {preview.risk_level || "low"} risk
+            </span>
+            <span className="text-slate-400">{reversibleLabel(preview.reversible)}</span>
+          </div>
+          <p className="text-slate-200 leading-snug">{preview.summary}</p>
+          {preview.affected_targets?.length > 0 && (
+            <ul className="font-mono text-[11px] text-slate-400 space-y-0.5">
+              {preview.affected_targets.map((t) => (
+                <li key={t} className="truncate" title={t}>
+                  {t}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 font-mono">
+        {digest && <span title={digest}>args digest {digest.slice(0, 12)}…</span>}
+        {snapshotId && (
+          <Link href={`/snapshots`} className="text-indigo-400 hover:underline" title={snapshotId}>
+            snapshot {snapshotId.slice(0, 8)}…
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function ApprovalsPage() {
   const toast = useToast();
@@ -70,7 +123,8 @@ export default function ApprovalsPage() {
         <div>
           <h1 className="text-2xl font-semibold text-slate-100">Approvals</h1>
           <p className="text-slate-300 text-sm mt-1">
-            Review steps waiting for a person before they can continue
+            Review steps waiting for a person before they can continue. Each item includes a
+            non-destructive impact preview before you decide.
           </p>
         </div>
         <button
@@ -129,8 +183,18 @@ export default function ApprovalsPage() {
             </thead>
             <tbody className="divide-y divide-slate-800/50">
               {rows.map((a) => (
-                <tr key={a.id} className="hover:bg-slate-800/20">
-                  <td className="px-4 py-3 text-slate-100 font-medium">{a.activity}</td>
+                <tr key={a.id} className="hover:bg-slate-800/20 align-top">
+                  <td className="px-4 py-3 text-slate-100 font-medium">
+                    <div>{a.activity}</div>
+                    {a.reason_code && (
+                      <div className="mt-1 font-mono text-[11px] text-slate-500">{a.reason_code}</div>
+                    )}
+                    <ImpactBlock
+                      preview={a.impact_preview}
+                      digest={a.args_digest}
+                      snapshotId={a.snapshot_id}
+                    />
+                  </td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-300">{a.case_id || "—"}</td>
                   <td className="px-4 py-3">
                     <Link

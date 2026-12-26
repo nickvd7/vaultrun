@@ -219,7 +219,7 @@
     <p class="lead">Your agent calls VaultRun instead of a shell. VaultRun decides, isolates, runs and records.</p>
     <div class="how">
       <div class="card"><div class="num">01 / connect</div><h3>Point your agent at VaultRun</h3><p>Use the MCP server with Claude or Cursor, the OpenAI-compatible gateway for local models, or the Python and Go SDKs.</p></div>
-      <div class="card"><div class="num">02 / contain</div><h3>Policy check, then a sandbox</h3><p>A pluggable policy hook (OPA-ready) decides what may run. Allowed commands go through the Docker exec API — never a shell string.</p></div>
+      <div class="card"><div class="num">02 / contain</div><h3>Policy check, then a sandbox</h3><p>A pluggable policy hook (OPA-ready) decides what may run. Compare a candidate policy over scenarios before you ship it; decisions carry stable <code>reason_code</code>s. Allowed commands go through the Docker exec API — never a shell string.</p></div>
       <div class="card"><div class="num">03 / record</div><h3>Signed trail, verified result</h3><p>Every step lands in an HMAC-signed audit log. Optional checkpoints and sealed evidence assert exit codes, output and files before you trust the result.</p></div>
     </div>
   </div>
@@ -243,6 +243,7 @@ cd vaultrun
 cp .env.example .env   <span class="c-dim"># set MASTER_API_KEY</span>
 make up                <span class="c-dim"># API + Postgres + Redis + dashboard</span>
 make bootstrap-key     <span class="c-dim"># prints your first vr_… key</span>
+vaultrun doctor        <span class="c-dim"># read-only self-test (config, API, TLS, Docker, …)</span>
 curl http://localhost:8080/health
 <span class="c-ok">{"status":"ok"}</span>
 <span class="c-dim"># dashboard → http://localhost:3000</span></code></pre></div>
@@ -283,7 +284,7 @@ if run.Stdout != nil { fmt.Println(*run.Stdout) }</code></pre></div>
         <ul class="checklist">
           <li><b>Needs</b>Docker with Compose v2, plus <code>curl</code> and <code>jq</code> for the quickstart. Go 1.27+ is only needed to build outside Docker.</li>
           <li><b>Starts</b>API on :8080, dashboard on :3000, Postgres and Redis.</li>
-          <li><b>Next</b><a href="#mcp">Wire up MCP</a> or <a href="#local">connect a local model</a>.</li>
+          <li><b>Next</b>Run <code>vaultrun doctor</code>, then <a href="#mcp">wire up MCP</a> or <a href="#local">connect a local model</a>.</li>
         </ul>
       </div>
     </div>
@@ -400,6 +401,7 @@ VAULTRUN_API_KEY=vr_your_key \
     <p class="lead">Built on the same API, documented separately.</p>
     <div class="more">
       <a href="/verify.html"><b>Verify controls →</b><span>Frozen public record: reference-repair passes, no-repair fails, and the pipeline discriminates.</span></a>
+      <a href="https://github.com/nickvd7/vaultrun/blob/main/docs/features/policy-compare.md"><b>Policy governance →</b><span>Compare policies over scenarios, stable reason codes, and pre-approval impact previews in the queue.</span></a>
       <a href="https://github.com/nickvd7/vaultrun/blob/main/docs/features/missions.md"><b>Missions &amp; verify →</b><span>Save a successful tool sequence, replay it, and check results with checkpoints, controls and sealed evidence.</span></a>
       <a href="https://github.com/nickvd7/vaultrun/blob/main/docs/ci-runner.md"><b>CI runner →</b><span>GitHub webhook to sandboxed CI, with Slack or Teams notifications.</span></a>
       <a href="/flowd.html"><b>Flowd integration →</b><span>Approve local workflow suggestions, run the risky part in a container.</span></a>

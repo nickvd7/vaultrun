@@ -81,7 +81,7 @@ func (h *OPAHook) EvalFileAccess(ctx context.Context, sessionID uuid.UUID, path 
 func (h *OPAHook) evalBool(ctx context.Context, query rego.PreparedEvalQuery, input map[string]interface{}) Decision {
 	results, err := query.Eval(ctx, rego.EvalInput(input))
 	if err != nil || len(results) == 0 || len(results[0].Expressions) == 0 {
-		return Decision{Allowed: false, Reason: "policy evaluation failed"}
+		return Decision{Allowed: false, Reason: "policy evaluation failed", ReasonCode: ReasonEvaluationFailed}.Annotate()
 	}
 
 	allowed, ok := results[0].Expressions[0].Value.(bool)
@@ -91,19 +91,21 @@ func (h *OPAHook) evalBool(ctx context.Context, query rego.PreparedEvalQuery, in
 		// so operators can diagnose policy authoring errors.
 		slog.Warn("opa: policy rule returned non-boolean result — treating as deny; check policy for undefined rules or type errors",
 			"value_type", fmt.Sprintf("%T", results[0].Expressions[0].Value))
-		return Decision{Allowed: false, Reason: "policy evaluation error: rule returned non-boolean result"}
+		return Decision{Allowed: false, Reason: "policy evaluation error: rule returned non-boolean result", ReasonCode: ReasonEvaluationFailed}.Annotate()
 	}
 	if allowed {
-		return Decision{Allowed: true}
+		return Decision{Allowed: true, ReasonCode: ReasonExplicitAllow}.Annotate()
 	}
 
 	// Fetch optional human-readable reason
 	reason := "denied by policy"
+	code := ReasonDefaultDeny
 	rr, err := h.reasonQuery.Eval(ctx, rego.EvalInput(input))
 	if err == nil && len(rr) > 0 && len(rr[0].Expressions) > 0 {
 		if s, ok := rr[0].Expressions[0].Value.(string); ok && s != "" {
 			reason = s
+			code = ReasonExplicitDeny
 		}
 	}
-	return Decision{Allowed: false, Reason: reason}
+	return Decision{Allowed: false, Reason: reason, ReasonCode: code}.Annotate()
 }

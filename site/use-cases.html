@@ -92,7 +92,9 @@
     <ul>
       <li>API keys for agents; Enterprise SSO for humans on the dashboard</li>
       <li>HMAC-signed audit trail for every session/run/file action</li>
-      <li>OPA hooks for command and path policy</li>
+      <li>OPA hooks for command and path policy; <code>policies/compare</code> to dry-run a candidate over scenarios</li>
+      <li>Stable <code>reason_code</code>s on decisions; approval queue impact previews before a person decides</li>
+      <li><code>vaultrun doctor</code> for read-only preflight (config, API, TLS, Docker)</li>
     </ul>
     <p><strong style="color:var(--fg)">Outcome.</strong> A controlled execution plane that stays on your network — no SaaS telemetry, no third-party code runner.</p>
   </article>

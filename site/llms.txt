@@ -29,6 +29,7 @@ VaultRun lets AI agents safely execute code, query databases, call cloud APIs, a
 - [Verify checkpoints](https://github.com/nickvd7/vaultrun/blob/main/docs/features/verify-checkpoints.md): Post-run assertions (`exit_code_zero`, `stdout_contains`, `file_exists`)
 - [Verify controls](https://vaultrun.dev/verify.html): Frozen public record, suite vaultrun-verify-controls-v2
 - [Verify controls spec](https://github.com/nickvd7/vaultrun/blob/main/docs/features/verify-controls.md): Frozen pos/neg suite certifying the evaluator
+- [Policy compare & reason codes](https://github.com/nickvd7/vaultrun/blob/main/docs/features/policy-compare.md): `policies/compare`, stable `reason_code`s, approval impact previews; `vaultrun doctor` for preflight
 - [Agent plugin](https://github.com/nickvd7/vaultrun/blob/main/docs/plugin-publish.md): Cursor / Claude Code marketplace skill
 - [OpenAPI](https://github.com/nickvd7/vaultrun/blob/main/docs/openapi.yaml): REST API schema
 - [Roadmap](https://github.com/nickvd7/vaultrun/blob/main/docs/roadmap.md): Planned work
@@ -48,6 +49,8 @@ VaultRun lets AI agents safely execute code, query databases, call cloud APIs, a
 - MCP: official Go SDK; 74 core tools (+6 Flowd when MCP_FLOWD_ENABLED); stdio or HTTP; Tasks (`async` / `tasks/get|update|cancel`, optional Redis); Apps; optional OAuth PRM
 - Workflows: missions, verify checkpoints + controls + sealed evidence, agent memory (`.vaultrun/memory/`), swarm graph, mission cost attribution — all self-hosted
 - Install: `git clone https://github.com/nickvd7/vaultrun && cp .env.example .env && make up && make bootstrap-key`
+- Preflight: `vaultrun doctor` (read-only config/API/TLS/Docker checks; never prints secrets)
+- Governance: `POST /api/v1/policies/compare`, stable `reason_code`s, approval `impact_preview`
 - Bugs / features: https://github.com/nickvd7/vaultrun/issues/new/choose (use templates)
 - Security: private only — https://github.com/nickvd7/vaultrun/blob/main/SECURITY.md
 - Enterprise / sales: https://vaultrun.dev/#enterprise · mail@030.dev

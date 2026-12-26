@@ -55,6 +55,8 @@ Security follow-up: [security-testing-report.md](security-testing-report.md). Ov
 - [x] Per-session command allowlist/denylist
 - [x] File access policies
 - [x] Network egress policies (per-session iptables allowlist)
+- [x] Policy compare (`/policies/compare`), stable `reason_code`s, approval impact previews ([spec](features/policy-compare.md))
+- [x] `vaultrun doctor` read-only preflight
 
 ### v0.6 — Secrets & state
 - [x] Secrets broker (Vault KV v2 + AWS Secrets Manager + env fallback)

@@ -257,6 +257,9 @@ export default function PolicyPage() {
               <h2 className="text-sm font-medium text-slate-100">Regression cases</h2>
               <p className="text-xs text-slate-300 mt-1">
                 {cases.length} saved. Simulate replays the current command policy over them and lists what would change.
+                To compare a candidate Rego module against a baseline over ad-hoc scenarios, use{" "}
+                <code className="font-mono text-slate-200">vaultrun policy compare</code> /{" "}
+                <code className="font-mono text-slate-200">POST /api/v1/policies/compare</code>.
               </p>
             </div>
             <button

@@ -138,6 +138,7 @@ func (sh *StepsHandler) Declare(c *gin.Context) {
 		"case_id":           rec.CaseID,
 		"history":           res.History,
 		"reason":            rec.Reason,
+		"reason_code":       rec.ReasonCode,
 		"details":           rec.Details,
 	}
 	if approvalID != "" {

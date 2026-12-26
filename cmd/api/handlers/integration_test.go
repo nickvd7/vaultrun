@@ -148,6 +148,7 @@ func newTestRouter(db *sqlx.DB) *gin.Engine {
 	api.POST("/sessions/:id/export-case", regH.ExportCase)
 	api.GET("/regression-cases", regH.ListCases)
 	api.POST("/policies/simulate", regH.Simulate)
+	api.POST("/policies/compare", handlers.NewPolicyHandler(hub).Compare)
 
 	auditH := handlers.NewAuditHandler(hub)
 	api.GET("/audit", auditH.List)

@@ -43,17 +43,19 @@ type Approval struct {
 	CaseID         string          `db:"case_id" json:"case_id"`
 	Activity       string          `db:"activity" json:"activity"`
 	Args           json.RawMessage `db:"args" json:"args"`
-	ArgsDigest     string          `db:"args_digest" json:"-"`
+	ArgsDigest     string          `db:"args_digest" json:"args_digest,omitempty"`
 	Status         string          `db:"status" json:"status"`
 	RequestedBy    string          `db:"requested_by" json:"requested_by"`
 	DecidedBy      string          `db:"decided_by" json:"decided_by,omitempty"`
 	Reason         string          `db:"reason" json:"reason,omitempty"`
+	ReasonCode     string          `db:"-" json:"reason_code,omitempty"`
 	SnapshotID     *uuid.UUID      `db:"snapshot_id" json:"snapshot_id,omitempty"`
 	TokenHash      string          `db:"token_hash" json:"-"`
 	TokenExpiresAt *time.Time      `db:"token_expires_at" json:"token_expires_at,omitempty"`
 	CreatedAt      time.Time       `db:"created_at" json:"created_at"`
 	DecidedAt      *time.Time      `db:"decided_at" json:"decided_at,omitempty"`
 	ConsumedAt     *time.Time      `db:"consumed_at" json:"consumed_at,omitempty"`
+	ImpactPreview  *ImpactPreview  `db:"-" json:"impact_preview,omitempty"`
 }
 
 // Digest binds an approval to the session, case, activity and arguments.
@@ -186,7 +188,43 @@ func Get(ctx context.Context, db *sqlx.DB, id uuid.UUID) (*Approval, error) {
 	if err != nil {
 		return nil, err
 	}
+	Enrich(&a)
 	return &a, nil
+}
+
+// Enrich adds computed reason_code and impact_preview fields.
+func Enrich(a *Approval) {
+	if a == nil {
+		return
+	}
+	a.ReasonCode = approvalReasonCode(a)
+	preview := BuildImpactPreview(a.Activity, a.Args)
+	a.ImpactPreview = &preview
+}
+
+func approvalReasonCode(a *Approval) string {
+	if a.Status == StatusPending && a.TokenExpiresAt != nil && time.Now().UTC().After(*a.TokenExpiresAt) {
+		return "approval.expired"
+	}
+	switch a.Status {
+	case StatusPending:
+		return "approval.pending"
+	case StatusApproved:
+		return "approval.approved"
+	case StatusDenied:
+		return "approval.rejected"
+	case StatusAborted:
+		return "approval.aborted"
+	default:
+		return ""
+	}
+}
+
+// EnrichAll adds computed fields to each approval.
+func EnrichAll(rows []Approval) {
+	for i := range rows {
+		Enrich(&rows[i])
+	}
 }
 
 // List returns approvals, newest first. actor "" means every session (master).
@@ -221,6 +259,9 @@ func List(ctx context.Context, db *sqlx.DB, actor, status string, limit int) ([]
 			WHERE s.created_by = $1 OR om.principal IS NOT NULL
 			ORDER BY a.created_at DESC LIMIT $2`, actor, limit)
 	}
+	if err == nil {
+		EnrichAll(out)
+	}
 	return out, err
 }
 
@@ -229,6 +270,9 @@ func ListSession(ctx context.Context, db *sqlx.DB, sessionID uuid.UUID) ([]Appro
 	out := []Approval{}
 	err := db.SelectContext(ctx, &out, `
 		SELECT * FROM step_approvals WHERE session_id = $1 ORDER BY created_at`, sessionID)
+	if err == nil {
+		EnrichAll(out)
+	}
 	return out, err
 }
 

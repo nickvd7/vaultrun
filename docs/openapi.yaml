@@ -1084,6 +1084,57 @@ paths:
         "200": { description: Checked commands and the decisions that would change }
         "401": { $ref: '#/components/responses/Unauthorized' }
 
+  /api/v1/policies/compare:
+    post:
+      tags: [policy]
+      summary: Compare baseline vs candidate policy over scenarios
+      description: |
+        Master key required. Evaluates each scenario under a baseline and a
+        candidate policy source (`use_current`, `mode`, or `rego`). Returns
+        per-scenario diffs with stable `reason_code` values and overall /
+        per-group metric deltas. Does not execute commands or replace the
+        loaded server policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [baseline, candidate, scenarios]
+              properties:
+                baseline:
+                  type: object
+                  properties:
+                    use_current: { type: boolean }
+                    mode: { type: string, enum: [allow_all, deny_all] }
+                    rego: { type: string }
+                    reason: { type: string }
+                candidate:
+                  type: object
+                  properties:
+                    use_current: { type: boolean }
+                    mode: { type: string, enum: [allow_all, deny_all] }
+                    rego: { type: string }
+                    reason: { type: string }
+                scenarios:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      group: { type: string }
+                      type: { type: string, enum: [command, file] }
+                      session_id: { type: string, format: uuid }
+                      command: { type: string }
+                      args: { type: array, items: { type: string } }
+                      path: { type: string }
+                      write: { type: boolean }
+      responses:
+        "200": { description: Scenario diffs and metric deltas }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Shared parameters and responses
 # ──────────────────────────────────────────────────────────────────────────────

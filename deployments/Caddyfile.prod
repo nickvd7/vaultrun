@@ -17,7 +17,26 @@
 
 127.0.0.1, localhost {
 	tls internal
-	reverse_proxy frontend:3000
+
+	# Reject oversized bodies here with a clean 413. Without this, a large
+	# body can fail in the dashboard→API proxy path as 500. Match the API:
+	# JSON/etc. capped at 10 MB (MaxJSONBody); multipart uploads at
+	# MAX_FILE_MB (100) + 1 MB form overhead.
+	@multipart {
+		header Content-Type *multipart/form-data*
+	}
+	handle @multipart {
+		request_body {
+			max_size 101MB
+		}
+		reverse_proxy frontend:3000
+	}
+	handle {
+		request_body {
+			max_size 10MB
+		}
+		reverse_proxy frontend:3000
+	}
 }
 
 http://127.0.0.1:80, http://localhost:80 {

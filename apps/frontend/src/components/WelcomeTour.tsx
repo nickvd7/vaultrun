@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
 
@@ -47,20 +47,31 @@ export function WelcomeTour({
 }) {
   const [step, setStep] = useState(0);
 
-  useEffect(() => {
-    if (open) setStep(0);
-  }, [open]);
-
-  if (!open) return null;
-
-  const dismiss = () => {
+  const dismiss = useCallback(() => {
     try {
       localStorage.setItem(STORAGE_KEY, "1");
     } catch {
       /* ignore */
     }
     onClose();
-  };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (open) setStep(0);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      dismiss();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, dismiss]);
+
+  if (!open) return null;
 
   const current = STEPS[step];
   const last = step === STEPS.length - 1;

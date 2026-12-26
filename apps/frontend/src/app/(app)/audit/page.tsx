@@ -490,7 +490,8 @@ export default function AuditPage() {
             {total === 0 && !hasFilters ? "No audit events yet." : "No events match your filters."}
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-xs text-slate-200 uppercase tracking-wide">
                 <th scope="col" className="w-8 px-3 py-3">
@@ -627,6 +628,7 @@ export default function AuditPage() {
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 

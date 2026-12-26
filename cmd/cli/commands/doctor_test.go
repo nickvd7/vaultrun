@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alicebob/miniredis/v2"
 )
 
 func TestRedactURL(t *testing.T) {
@@ -79,6 +81,17 @@ func TestClassifyCertExpiry(t *testing.T) {
 			NotAfter: notAfter,
 		}
 	}
+	mkSelfSigned := func(notAfter time.Time) *x509.Certificate {
+		return &x509.Certificate{
+			Subject:     pkix.Name{CommonName: "localhost"},
+			Issuer:      pkix.Name{CommonName: "localhost"},
+			NotAfter:    notAfter,
+			DNSNames:    []string{"localhost"},
+			IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+			RawSubject:  []byte("localhost-subject"),
+			RawIssuer:   []byte("localhost-subject"),
+		}
+	}
 
 	t.Run("pass", func(t *testing.T) {
 		st, msg, _, _ := classifyCertExpiry(mk(now.Add(60*24*time.Hour)), now, false)
@@ -102,6 +115,21 @@ func TestClassifyCertExpiry(t *testing.T) {
 		st, msg, _, _ := classifyCertExpiry(mk(now.Add(-time.Hour)), now, false)
 		if st != statusFail {
 			t.Fatalf("status=%s msg=%s", st, msg)
+		}
+	})
+	t.Run("self-signed short-lived warns", func(t *testing.T) {
+		st, msg, detail, _ := classifyCertExpiry(mkSelfSigned(now.Add(7*24*time.Hour)), now, false)
+		if st != statusWarn {
+			t.Fatalf("status=%s msg=%s want WARN", st, msg)
+		}
+		if !strings.Contains(detail, "self_signed_or_internal=true") {
+			t.Fatalf("detail=%q", detail)
+		}
+	})
+	t.Run("self-signed expired still fails", func(t *testing.T) {
+		st, msg, _, _ := classifyCertExpiry(mkSelfSigned(now.Add(-time.Hour)), now, false)
+		if st != statusFail {
+			t.Fatalf("status=%s msg=%s want FAIL", st, msg)
 		}
 	})
 }
@@ -154,6 +182,12 @@ func TestDoctorHappyPathJSON(t *testing.T) {
 			})
 		case "/auth/providers":
 			_ = json.NewEncoder(w).Encode(map[string]any{"oidc": false, "saml": false})
+		case "/api/v1/whoami":
+			if r.Header.Get("X-API-Key") == "" {
+				http.Error(w, "missing", http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"actor": "master", "master": true})
 		case "/api/v1/info":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"version": "0.9.9",
@@ -183,7 +217,7 @@ func TestDoctorHappyPathJSON(t *testing.T) {
 		t.Fatalf("unexpected failures: %+v", report)
 	}
 	byName := mapChecks(report.Checks)
-	for _, name := range []string{"config", "api_health", "auth_providers", "edition"} {
+	for _, name := range []string{"config", "api_health", "api_auth", "auth_providers", "edition"} {
 		if byName[name].Status != statusPass {
 			t.Errorf("%s: want PASS got %s (%s)", name, byName[name].Status, byName[name].Message)
 		}
@@ -308,7 +342,8 @@ func TestDoctorTLSExpiryThresholds(t *testing.T) {
 	}{
 		{name: "healthy", days: 90, want: statusPass},
 		{name: "warn", days: 20, want: statusWarn},
-		{name: "fail", days: 10, want: statusFail},
+		// Live TLS helper issues a self-signed localhost cert: short-lived → WARN, not FAIL.
+		{name: "short-lived self-signed", days: 10, want: statusWarn},
 		{name: "expired", days: -1, want: statusFail},
 	}
 	for _, tc := range cases {
@@ -354,36 +389,48 @@ func TestDoctorTLSSkipForHTTP(t *testing.T) {
 }
 
 func TestDoctorDatabaseAndRedis(t *testing.T) {
-	dbLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dbLn.Close()
-	redisLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer redisLn.Close()
-
-	dbAddr := dbLn.Addr().String()
-	redisAddr := redisLn.Addr().String()
-
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "edition": "community", "oidc": false, "saml": false})
+		switch r.URL.Path {
+		case "/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "edition": "community"})
+		case "/auth/providers":
+			_ = json.NewEncoder(w).Encode(map[string]any{"oidc": false, "saml": false})
+		case "/api/v1/whoami":
+			_ = json.NewEncoder(w).Encode(map[string]any{"actor": "master", "master": true})
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer srv.Close()
 
-	secretDSN := fmt.Sprintf("postgres://vaultrun:TopSecretPass@%s/vaultrun?sslmode=disable", dbAddr)
+	secretDSN := "postgres://vaultrun:TopSecretPass@127.0.0.1:5432/vaultrun?sslmode=disable"
 	env := testDoctorEnv(srv.URL, "vr_secret_key_abc")
 	env.getenv = func(k string) string {
 		switch k {
 		case "DATABASE_URL":
 			return secretDSN
 		case "REDIS_ADDR":
-			return redisAddr
+			return "127.0.0.1:6379"
+		case "REDIS_PASSWORD":
+			return "RedisSecretPass"
 		default:
 			return ""
 		}
+	}
+	env.postgresPing = func(ctx context.Context, dsn string) error {
+		if !strings.Contains(dsn, "TopSecretPass") {
+			return errors.New("expected raw DSN with password for driver")
+		}
+		return nil
+	}
+	env.redisPing = func(ctx context.Context, addr, password string, db int) error {
+		if password != "RedisSecretPass" {
+			return fmt.Errorf("unexpected password %q", password)
+		}
+		if addr != "127.0.0.1:6379" {
+			return fmt.Errorf("unexpected addr %q", addr)
+		}
+		return nil
 	}
 	env.dockerOK = func(ctx context.Context) (bool, []string, error) {
 		return false, nil, errors.New("no docker")
@@ -400,10 +447,15 @@ func TestDoctorDatabaseAndRedis(t *testing.T) {
 	if strings.Contains(byName["database"].Detail, "TopSecretPass") {
 		t.Fatalf("DSN password leaked: %q", byName["database"].Detail)
 	}
+	if strings.Contains(byName["redis"].Detail, "RedisSecretPass") {
+		t.Fatalf("redis password leaked: %q", byName["redis"].Detail)
+	}
 
 	var buf bytes.Buffer
 	_ = writeDoctorReport(&buf, report, true)
-	if strings.Contains(buf.String(), "TopSecretPass") || strings.Contains(buf.String(), "vr_secret_key_abc") {
+	if strings.Contains(buf.String(), "TopSecretPass") ||
+		strings.Contains(buf.String(), "vr_secret_key_abc") ||
+		strings.Contains(buf.String(), "RedisSecretPass") {
 		t.Fatalf("secrets in JSON output:\n%s", buf.String())
 	}
 }
@@ -424,16 +476,316 @@ func TestDoctorDatabaseUnreachableFails(t *testing.T) {
 	env := testDoctorEnv(srv.URL, "")
 	env.getenv = func(k string) string {
 		if k == "DATABASE_URL" {
-			return "postgres://u:p@" + addr + "/db"
+			return "postgres://u:SecretDBPass@" + addr + "/db?sslmode=disable"
 		}
 		return ""
+	}
+	env.postgresPing = func(ctx context.Context, dsn string) error {
+		return errors.New("dial tcp " + addr + ": connect: connection refused")
 	}
 	env.dockerOK = func(ctx context.Context) (bool, []string, error) {
 		return false, nil, errors.New("x")
 	}
 	report := runDoctor(context.Background(), env, &doctorOptions{})
-	if mapChecks(report.Checks)["database"].Status != statusFail {
+	db := mapChecks(report.Checks)["database"]
+	if db.Status != statusFail {
 		t.Fatal("expected database FAIL")
+	}
+	if strings.Contains(db.Detail, "SecretDBPass") || strings.Contains(db.Message, "SecretDBPass") {
+		t.Fatalf("password leaked: %+v", db)
+	}
+}
+
+func TestDoctorAPIAuthValidAndInvalid(t *testing.T) {
+	const goodKey = "vr_good_key_abc"
+	const badKey = "vr_bad_key_xyz"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "edition": "community"})
+		case "/auth/providers":
+			_ = json.NewEncoder(w).Encode(map[string]any{"oidc": false, "saml": false})
+		case "/api/v1/whoami":
+			key := r.Header.Get("X-API-Key")
+			switch key {
+			case goodKey:
+				_ = json.NewEncoder(w).Encode(map[string]any{"actor": "master", "master": true})
+			case "":
+				http.Error(w, "missing", http.StatusUnauthorized)
+			default:
+				http.Error(w, "forbidden", http.StatusForbidden)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Run("accepted", func(t *testing.T) {
+		env := testDoctorEnv(srv.URL, goodKey)
+		env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+			return false, nil, errors.New("x")
+		}
+		report := runDoctor(context.Background(), env, &doctorOptions{})
+		auth := mapChecks(report.Checks)["api_auth"]
+		if auth.Status != statusPass {
+			t.Fatalf("api_auth=%s %s", auth.Status, auth.Message)
+		}
+		var buf bytes.Buffer
+		_ = writeDoctorReport(&buf, report, true)
+		if strings.Contains(buf.String(), goodKey) {
+			t.Fatalf("leaked API key:\n%s", buf.String())
+		}
+	})
+
+	t.Run("rejected", func(t *testing.T) {
+		env := testDoctorEnv(srv.URL, badKey)
+		env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+			return false, nil, errors.New("x")
+		}
+		report := runDoctor(context.Background(), env, &doctorOptions{})
+		auth := mapChecks(report.Checks)["api_auth"]
+		if auth.Status != statusFail {
+			t.Fatalf("api_auth=%s %s want FAIL", auth.Status, auth.Message)
+		}
+		if !strings.Contains(auth.Message, "rejected") {
+			t.Fatalf("message=%q", auth.Message)
+		}
+		var buf bytes.Buffer
+		_ = writeDoctorReport(&buf, report, false)
+		if strings.Contains(buf.String(), badKey) {
+			t.Fatalf("leaked API key:\n%s", buf.String())
+		}
+	})
+
+	t.Run("unset skips", func(t *testing.T) {
+		env := testDoctorEnv(srv.URL, "")
+		env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+			return false, nil, errors.New("x")
+		}
+		report := runDoctor(context.Background(), env, &doctorOptions{})
+		if mapChecks(report.Checks)["api_auth"].Status != statusSkip {
+			t.Fatalf("want SKIP, got %s", mapChecks(report.Checks)["api_auth"].Status)
+		}
+	})
+
+	t.Run("unreachable skips", func(t *testing.T) {
+		env := testDoctorEnv("http://127.0.0.1:1", goodKey)
+		env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+			return false, nil, errors.New("x")
+		}
+		report := runDoctor(context.Background(), env, &doctorOptions{})
+		if mapChecks(report.Checks)["api_auth"].Status != statusSkip {
+			t.Fatalf("want SKIP when API down, got %s", mapChecks(report.Checks)["api_auth"].Status)
+		}
+	})
+}
+
+func TestDoctorDashboardURLDetection(t *testing.T) {
+	htmlBody := "<!DOCTYPE html><html><head><title>VaultRun</title></head><body>dashboard</body></html>"
+
+	t.Run("html health fails with hint", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(htmlBody))
+		}))
+		defer srv.Close()
+
+		env := testDoctorEnv(srv.URL, "vr_x")
+		env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+			return false, nil, errors.New("x")
+		}
+		report := runDoctor(context.Background(), env, &doctorOptions{})
+		byName := mapChecks(report.Checks)
+		if byName["api_health"].Status != statusFail {
+			t.Fatalf("api_health=%s %s", byName["api_health"].Status, byName["api_health"].Message)
+		}
+		if !strings.Contains(byName["api_health"].Hint, "dashboard") && !strings.Contains(byName["api_health"].Hint, "API") {
+			t.Fatalf("missing actionable hint: %q", byName["api_health"].Hint)
+		}
+		if byName["edition"].Status != statusSkip {
+			t.Fatalf("edition should SKIP on dashboard URL, got %s %s", byName["edition"].Status, byName["edition"].Message)
+		}
+		if strings.Contains(byName["edition"].Message, "Community") {
+			t.Fatalf("should not invent community edition from HTML: %q", byName["edition"].Message)
+		}
+	})
+
+	t.Run("404 on web origin", func(t *testing.T) {
+		res := doctorHTTPResult{StatusCode: http.StatusNotFound, Body: []byte("404 page not found")}
+		hint, ok := detectDashboardMispoint(res, "https://127.0.0.1:18443")
+		if !ok || !strings.Contains(hint, "API") {
+			t.Fatalf("ok=%v hint=%q", ok, hint)
+		}
+		hint, ok = detectDashboardMispoint(res, "http://localhost:8080")
+		if ok {
+			t.Fatalf("plain API origin 404 should not be treated as dashboard: %q", hint)
+		}
+	})
+
+	t.Run("looksLikeHTML", func(t *testing.T) {
+		if !looksLikeHTML([]byte(htmlBody), "text/html") {
+			t.Fatal("expected HTML detection via content-type")
+		}
+		if !looksLikeHTML([]byte(htmlBody), "application/octet-stream") {
+			t.Fatal("expected HTML detection via body prefix")
+		}
+		if looksLikeHTML([]byte(`{"status":"ok"}`), "application/json") {
+			t.Fatal("JSON should not look like HTML")
+		}
+	})
+}
+
+func TestDoctorDatabaseAuthFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "edition": "community", "oidc": false, "saml": false})
+	}))
+	defer srv.Close()
+
+	secret := "WrongPasswordLeakMe"
+	env := testDoctorEnv(srv.URL, "")
+	env.getenv = func(k string) string {
+		if k == "DATABASE_URL" {
+			return "postgres://vaultrun:" + secret + "@127.0.0.1:5432/vaultrun?sslmode=disable"
+		}
+		return ""
+	}
+	env.postgresPing = func(ctx context.Context, dsn string) error {
+		return errors.New(`pq: password authentication failed for user "vaultrun" password=` + secret)
+	}
+	env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+		return false, nil, errors.New("x")
+	}
+	report := runDoctor(context.Background(), env, &doctorOptions{})
+	db := mapChecks(report.Checks)["database"]
+	if db.Status != statusFail {
+		t.Fatalf("want FAIL, got %s", db.Status)
+	}
+	if strings.Contains(db.Detail, secret) || strings.Contains(db.Message, secret) {
+		t.Fatalf("password leaked in output: %+v", db)
+	}
+	if !strings.Contains(db.Detail, "***") {
+		t.Fatalf("expected redacted password marker in detail: %q", db.Detail)
+	}
+}
+
+func TestDoctorRedisAuthFailureAndSuccess(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "edition": "community", "oidc": false, "saml": false})
+	}))
+	defer srv.Close()
+
+	t.Run("auth rejected", func(t *testing.T) {
+		secret := "BadRedisPass"
+		env := testDoctorEnv(srv.URL, "")
+		env.getenv = func(k string) string {
+			switch k {
+			case "REDIS_URL":
+				return "redis://:" + secret + "@127.0.0.1:6379/0"
+			default:
+				return ""
+			}
+		}
+		env.redisPing = func(ctx context.Context, addr, password string, db int) error {
+			if password != secret {
+				t.Fatalf("password=%q", password)
+			}
+			return errors.New("NOAUTH Authentication required")
+		}
+		env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+			return false, nil, errors.New("x")
+		}
+		report := runDoctor(context.Background(), env, &doctorOptions{})
+		r := mapChecks(report.Checks)["redis"]
+		if r.Status != statusFail {
+			t.Fatalf("want FAIL, got %s %s", r.Status, r.Message)
+		}
+		if strings.Contains(r.Detail, secret) || strings.Contains(r.Message, secret) {
+			t.Fatalf("redis password leaked: %+v", r)
+		}
+		if !strings.Contains(r.Message, "AUTH") && !strings.Contains(r.Message, "PING") {
+			t.Fatalf("message=%q", r.Message)
+		}
+	})
+
+	t.Run("ping ok via mock", func(t *testing.T) {
+		env := testDoctorEnv(srv.URL, "")
+		env.getenv = func(k string) string {
+			if k == "REDIS_ADDR" {
+				return "10.0.0.5:6379"
+			}
+			if k == "REDIS_PASSWORD" {
+				return "ok-pass"
+			}
+			return ""
+		}
+		env.redisPing = func(ctx context.Context, addr, password string, db int) error {
+			if addr != "10.0.0.5:6379" || password != "ok-pass" {
+				return fmt.Errorf("bad args addr=%s pass=%s", addr, password)
+			}
+			return nil
+		}
+		env.dockerOK = func(ctx context.Context) (bool, []string, error) {
+			return false, nil, errors.New("x")
+		}
+		report := runDoctor(context.Background(), env, &doctorOptions{})
+		r := mapChecks(report.Checks)["redis"]
+		if r.Status != statusPass {
+			t.Fatalf("want PASS, got %s %s", r.Status, r.Message)
+		}
+		if strings.Contains(r.Detail, "ok-pass") {
+			t.Fatalf("leaked: %q", r.Detail)
+		}
+	})
+}
+
+func TestRedisEndpointFromEnv(t *testing.T) {
+	addr, pass, db, label, safe, err := redisEndpointFromEnv(func(k string) string {
+		switch k {
+		case "REDIS_URL":
+			return "redis://:s3cret@redis.internal:6380/2"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr != "redis.internal:6380" || pass != "s3cret" || db != 2 || label != "REDIS_URL" {
+		t.Fatalf("addr=%q pass=%q db=%d label=%q", addr, pass, db, label)
+	}
+	if strings.Contains(safe, "s3cret") {
+		t.Fatalf("safe leaked: %q", safe)
+	}
+
+	addr, pass, db, label, safe, err = redisEndpointFromEnv(func(k string) string {
+		switch k {
+		case "REDIS_ADDR":
+			return "127.0.0.1"
+		case "REDIS_PASSWORD":
+			return "pw"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr != "127.0.0.1:6379" || pass != "pw" || db != 0 || label != "REDIS_ADDR" {
+		t.Fatalf("addr=%q pass=%q db=%d label=%q", addr, pass, db, label)
+	}
+	_ = safe
+}
+
+func TestWithDoctorConnectTimeout(t *testing.T) {
+	out := withDoctorConnectTimeout("postgres://u:p@localhost:5432/db?sslmode=disable", 3)
+	if !strings.Contains(out, "connect_timeout=3") {
+		t.Fatalf("got %q", out)
+	}
+	// Password must remain for the driver; redaction happens only in output paths.
+	if !strings.Contains(out, "u:p@") {
+		t.Fatalf("driver DSN should keep password: %q", out)
 	}
 }
 
@@ -659,6 +1011,30 @@ func TestDoctorCommandRegistered(t *testing.T) {
 	}
 }
 
+func TestPingRedisPONGWithMiniredis(t *testing.T) {
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mr.Close()
+
+	if err := pingRedisPONG(context.Background(), mr.Addr(), "", 0); err != nil {
+		t.Fatalf("PING without auth: %v", err)
+	}
+
+	mr.RequireAuth("hunter2")
+	if err := pingRedisPONG(context.Background(), mr.Addr(), "hunter2", 0); err != nil {
+		t.Fatalf("PING with auth: %v", err)
+	}
+	err = pingRedisPONG(context.Background(), mr.Addr(), "wrong", 0)
+	if err == nil {
+		t.Fatal("expected auth failure")
+	}
+	if !isRedisAuthError(err) && !strings.Contains(strings.ToLower(err.Error()), "auth") {
+		t.Fatalf("expected auth-like error, got %v", err)
+	}
+}
+
 func TestParseDockerRuntimes(t *testing.T) {
 	names := parseDockerRuntimesJSON(`{"runc":{},"runsc":{"path":"/usr/bin/runsc"}}`)
 	if len(names) != 2 {
@@ -691,6 +1067,12 @@ func testDoctorEnv(baseURL, key string) *doctorEnv {
 		},
 		dockerOK: func(ctx context.Context) (bool, []string, error) {
 			return false, nil, errors.New("docker not under test")
+		},
+		postgresPing: func(ctx context.Context, dsn string) error {
+			return errors.New("postgres ping not stubbed in test")
+		},
+		redisPing: func(ctx context.Context, addr, password string, db int) error {
+			return errors.New("redis ping not stubbed in test")
 		},
 	}
 }

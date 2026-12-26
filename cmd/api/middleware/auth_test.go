@@ -125,6 +125,9 @@ func TestBodyLimit(t *testing.T) {
 		if w.Code == http.StatusOK {
 			t.Errorf("%s: a body over MaxJSONBody was accepted", name)
 		}
+		if name == "declared length" && w.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("declared length: want 413, got %d", w.Code)
+		}
 	}
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"a":1}`))

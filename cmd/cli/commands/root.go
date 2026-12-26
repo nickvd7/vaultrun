@@ -42,6 +42,7 @@ Use this CLI to create sessions, upload files, execute commands, and inspect res
 		newEvidenceCmd(),
 		newReplayCmd(),
 		newActingUserCmd(),
+		newDoctorCmd(),
 	)
 
 	return root

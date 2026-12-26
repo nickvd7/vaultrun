@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- **`vaultrun doctor`.** Read-only self-test for CLI config, `GET /health`, `/auth/providers`, TLS certificate expiry, local Docker/runtimes, optional `DATABASE_URL` / Redis TCP reachability, edition/license hints, and optional Flowd/`flowctl` when the MCP bridge is enabled. Supports `--json` and `--insecure`. Never prints API keys or DSN passwords. Exit `1` only when a check `FAIL`s.
 - **Tool search stays closed.** `MCP_META_TOOLS=true` lists only `search_tools` and `call_tool`. The other tools stay callable through `call_tool`. Off by default, the full catalog is listed as before.
 - **Routing profiles.** The local gateway maps `budget`, `balanced` and `quality` to `LOCAL_GATEWAY_MODEL_BUDGET`, `LOCAL_GATEWAY_MODEL_BALANCED` and `LOCAL_GATEWAY_MODEL_QUALITY`.
 - **Acting user.** A verified `X-VaultRun-Acting-User` claim is stored in the signed audit metadata. A name in the request body is ignored. `vaultrun acting-user sign` issues a claim. Broker calls record `credential_brokered`.

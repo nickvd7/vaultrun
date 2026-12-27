@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -215,6 +216,11 @@ type stepTicketKey struct{}
 // WithStepTicket attaches a step ticket to ctx for UploadFile.
 func WithStepTicket(ctx context.Context, t StepTicket) context.Context {
 	return context.WithValue(ctx, stepTicketKey{}, t)
+}
+
+// StepTicketFromContext returns the ticket previously attached with WithStepTicket.
+func StepTicketFromContext(ctx context.Context) StepTicket {
+	return ticketFromContext(ctx)
 }
 
 func ticketFromContext(ctx context.Context) StepTicket {
@@ -567,6 +573,93 @@ func (c *Client) UseStep(ctx context.Context, sessionID string, ticket StepTicke
 	body := map[string]interface{}{"effect": effect}
 	ticket.apply(body)
 	return c.do(ctx, "POST", "/api/v1/sessions/"+sessionID+"/steps/use", body, nil)
+}
+
+// ErrStepsUnsupported means the server has no steps endpoint (older VaultRun).
+var ErrStepsUnsupported = errors.New("steps endpoint not available")
+
+// DeclareStepOptions names the business step an agent is about to take.
+type DeclareStepOptions struct {
+	Activity string
+	CaseID   string
+	Args     map[string]any
+}
+
+// Step is one declared business step and its policy decision.
+type Step struct {
+	ID               string          `json:"id"`
+	SessionID        string          `json:"session_id"`
+	CaseID           string          `json:"case_id"`
+	Seq              int             `json:"seq"`
+	Activity         string          `json:"activity"`
+	Args             json.RawMessage `json:"args,omitempty"`
+	Allowed          bool            `json:"allowed"`
+	ApprovalRequired bool            `json:"approval_required,omitempty"`
+	Reason           string          `json:"reason,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UsedAt           *time.Time      `json:"used_at,omitempty"`
+	UsedEffect       string          `json:"used_effect,omitempty"`
+	UsedBy           string          `json:"used_by,omitempty"`
+}
+
+// DeclareStepResult is the policy decision for a declared step.
+type DeclareStepResult struct {
+	Allowed           bool     `json:"allowed"`
+	ApprovalRequired  bool     `json:"approval_required"`
+	Status            string   `json:"status"`
+	Step              *Step    `json:"step"`
+	CaseID            string   `json:"case_id"`
+	History           []string `json:"history"`
+	Reason            string   `json:"reason,omitempty"`
+	ReasonCode        string   `json:"reason_code,omitempty"`
+	ApprovalID        string   `json:"approval_id,omitempty"`
+}
+
+// DeclareStep asks the step policy whether activity may happen now.
+// A denied or approval-required decision returns a result with Allowed=false
+// and a nil error (matching the API's 403 policy response). A missing steps
+// endpoint returns ErrStepsUnsupported so callers can degrade gracefully.
+func (c *Client) DeclareStep(ctx context.Context, sessionID string, opts DeclareStepOptions) (*DeclareStepResult, error) {
+	body := map[string]interface{}{"activity": opts.Activity}
+	if opts.CaseID != "" {
+		body["case_id"] = opts.CaseID
+	}
+	if opts.Args != nil {
+		body["args"] = opts.Args
+	}
+
+	raw, status, err := c.doRaw(ctx, "POST", "/api/v1/sessions/"+sessionID+"/steps", body)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, ErrStepsUnsupported
+	}
+
+	var out DeclareStepResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		if status >= 400 {
+			return nil, fmt.Errorf("api error %d: %s", status, strings.TrimSpace(string(raw)))
+		}
+		return nil, fmt.Errorf("decode declare step: %w", err)
+	}
+	// 403 with an "allowed" field is a policy decision, not a transport error.
+	if status >= 400 && status != http.StatusForbidden {
+		if out.Reason != "" {
+			return nil, fmt.Errorf("api error %d: %s", status, out.Reason)
+		}
+		return nil, fmt.Errorf("api error %d: %s", status, strings.TrimSpace(string(raw)))
+	}
+	if status == http.StatusForbidden && out.Step == nil && !out.ApprovalRequired {
+		// Genuine error body without a step record (e.g. {"error":"..."}).
+		var errBody struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &errBody) == nil && errBody.Error != "" && out.Status == "" {
+			return nil, fmt.Errorf("api error %d: %s", status, errBody.Error)
+		}
+	}
+	return &out, nil
 }
 
 // Snapshot represents a compressed workspace archive.
@@ -1047,18 +1140,32 @@ func (c *Client) download(ctx context.Context, path string) ([]byte, error) {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out interface{}) error {
+	respBody, status, err := c.doRaw(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	if status >= 400 {
+		return fmt.Errorf("api error %d: %s", status, string(respBody))
+	}
+	if out != nil {
+		return json.Unmarshal(respBody, out)
+	}
+	return nil
+}
+
+func (c *Client) doRaw(ctx context.Context, method, path string, body interface{}) ([]byte, int, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, 0, err
 		}
 		bodyReader = bytes.NewReader(b)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 
 	c.setAuth(req)
@@ -1068,17 +1175,13 @@ func (c *Client) do(ctx context.Context, method, path string, body, out interfac
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("request %s %s: %w", method, path, err)
+		return nil, 0, fmt.Errorf("request %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("api error %d: %s", resp.StatusCode, string(respBody))
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
 	}
-
-	if out != nil {
-		return json.Unmarshal(respBody, out)
-	}
-	return nil
+	return respBody, resp.StatusCode, nil
 }

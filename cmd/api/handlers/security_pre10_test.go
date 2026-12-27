@@ -160,7 +160,43 @@ func TestWorkspaceZipAndSymlinkRespectDotEnvPolicy(t *testing.T) {
 		t.Fatalf("symlink download status=%d want 403 body=%s", w.Code, w.Body.String())
 	}
 
-	// Denial audits for .env and link.txt (resolved), then the zip download audit.
+	// Escaping symlink pointing outside the workspace must return 404 (not 400,
+	// matching OpenFile's non-oracle behavior).
+	outside := filepath.Join(t.TempDir(), "host-secret.txt")
+	if err := os.WriteFile(outside, []byte("host\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(ws.SessionPath(sid), "leak")); err != nil {
+		t.Fatal(err)
+	}
+	expectSession(mock, sid)
+	expectAuditInsert(mock) // file.rejected on symlink escape
+	req = httptest.NewRequest(http.MethodGet, base+"/files/leak", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("escaping symlink download status=%d want 404 body=%s", w.Code, w.Body.String())
+	}
+
+	// Internal directory symlink upload targeting denied .env must also 403.
+	if err := os.Symlink(".", filepath.Join(ws.SessionPath(sid), "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	expectSession(mock, sid)
+	expectAuditInsert(mock) // file.denied on resolved /.env
+	body, ct := multipartUpload(t, ".env", "dirlink/.env", []byte("OVERWRITE=1\n"))
+	req = httptest.NewRequest(http.MethodPost, base+"/files", body)
+	req.Header.Set("Content-Type", ct)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("dir symlink upload status=%d want 403 body=%s", w.Code, w.Body.String())
+	}
+	// Remove extra fixtures before testing workspace.zip walk expectations.
+	_ = os.Remove(filepath.Join(ws.SessionPath(sid), "dirlink"))
+
+	// Denial audits for .env and link.txt (resolved); leak is skipped silently
+	// by zipEntryAllowed; then the zip download audit.
 	expectSession(mock, sid)
 	expectAuditInsert(mock)
 	expectAuditInsert(mock)
@@ -179,8 +215,8 @@ func TestWorkspaceZipAndSymlinkRespectDotEnvPolicy(t *testing.T) {
 	names := map[string]bool{}
 	for _, f := range zr.File {
 		names[f.Name] = true
-		if f.Name == ".env" || f.Name == "link.txt" {
-			t.Fatalf("workspace.zip must not include denied entry %q", f.Name)
+		if f.Name == ".env" || f.Name == "link.txt" || f.Name == "leak" {
+			t.Fatalf("workspace.zip must not include denied/escaping entry %q", f.Name)
 		}
 	}
 	if !names["ok.txt"] {
@@ -268,6 +304,11 @@ func TestCleanUserPathDecodesOnce(t *testing.T) {
 	got, err = cleanUserPath("percent%41.txt")
 	if err != nil || got != "/percentA.txt" {
 		t.Fatalf("cleanUserPath(percent%%41.txt)=%q %v want /percentA.txt", got, err)
+	}
+	for _, bad := range []string{"foo\x00bar", "foo%00bar", ".env%00.txt"} {
+		if _, err := cleanUserPath(bad); err == nil {
+			t.Fatalf("cleanUserPath(%q) = nil, want rejection for null byte", bad)
+		}
 	}
 }
 

@@ -484,8 +484,13 @@ func (fh *FileHandler) allowFileAccess(c *gin.Context, sessionID uuid.UUID, user
 	}
 	resolved, err := fh.h.ws.ResolvedUserPath(sessionID, userPath)
 	if err != nil {
-		// Outside-workspace symlink: treat like other escape rejections.
 		fh.auditFileRejected(c, sessionID, userPath, err.Error())
+		if action == "read" && errors.Is(err, workspace.ErrSymlinkEscape) {
+			// Match OpenFile's ErrNotFound response so reads through escaping
+			// symlinks cannot serve as an existence oracle for host paths.
+			c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+			return false
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return false
 	}

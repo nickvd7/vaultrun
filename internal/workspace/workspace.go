@@ -68,17 +68,23 @@ func (m *Manager) Delete(sessionID uuid.UUID) error {
 	return os.RemoveAll(m.sessionPath(sessionID))
 }
 
-// ErrPathTraversal is returned for a path with a ".." component.
+// ErrPathTraversal is returned for a path with a ".." component or NUL byte.
 var ErrPathTraversal = errors.New("path traversal detected")
 
-// CheckPath rejects a user-provided path that contains a ".." component and
-// returns the path with percent-encoding fully decoded. Callers use it to
-// answer with an error instead of quietly rewriting "../x" to "/x".
+// ErrSymlinkEscape is returned when a symlink resolves outside the workspace.
+var ErrSymlinkEscape = errors.New("symlink escape detected")
+
+// CheckPath rejects a user-provided path that contains a ".." component or
+// NUL byte and returns the path with percent-encoding fully decoded. Callers
+// use it to answer with an error instead of quietly rewriting "../x" to "/x".
 //
 // The path is URL-decoded in a loop until stable to catch double/triple-encoded
-// traversals (%252e%252e%2f), and the check is per component, not
-// strings.Contains, so "foo..txt" stays valid.
+// traversals (%252e%252e%2f) and encoded NUL bytes (%00), and the check is per
+// component, not strings.Contains, so "foo..txt" stays valid.
 func CheckPath(userPath string) (string, error) {
+	if strings.ContainsRune(userPath, 0) {
+		return "", ErrPathTraversal
+	}
 	decoded := userPath
 	for {
 		next, err := url.PathUnescape(decoded)
@@ -86,6 +92,9 @@ func CheckPath(userPath string) (string, error) {
 			break
 		}
 		decoded = next
+	}
+	if strings.ContainsRune(decoded, 0) {
+		return "", ErrPathTraversal
 	}
 	for _, part := range strings.Split(filepath.ToSlash(decoded), "/") {
 		if part == ".." {
@@ -201,10 +210,13 @@ func relPath(userPath string) (string, error) {
 }
 
 // ResolvedUserPath returns the workspace-relative path after following
-// symlinks that stay inside the session workspace (e.g. "/link.txt" → "/.env").
-// If userPath does not exist, is not a symlink chain, or cannot be resolved,
-// the cleaned input path is returned so callers can still evaluate policy on
-// the requested name. Symlinks that escape the workspace return an error.
+// symlinks that stay inside the session workspace (e.g. "/link.txt" → "/.env",
+// or "/dirlink/.env" → "/.env" even before ".env" exists).
+//
+// If userPath does not exist and has no symlinked ancestor, or is a broken
+// symlink, the cleaned input path is returned so callers can evaluate policy
+// on the requested name and let os.Root handle missing/broken links.
+// Symlinks that resolve outside the workspace return ErrSymlinkEscape.
 func (m *Manager) ResolvedUserPath(sessionID uuid.UUID, userPath string) (string, error) {
 	rel, err := relPath(userPath)
 	if err != nil {
@@ -215,16 +227,49 @@ func (m *Manager) ResolvedUserPath(sessionID uuid.UUID, userPath string) (string
 		return cleaned, nil
 	}
 	root := m.sessionPath(sessionID)
-	abs := filepath.Join(root, rel)
-	resolved, err := filepath.EvalSymlinks(abs)
+	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		// Missing / broken link: no alternate target to check.
 		return cleaned, nil
 	}
-	if !strings.HasPrefix(resolved, root+string(os.PathSeparator)) && resolved != root {
-		return "", fmt.Errorf("symlink escape detected")
+
+	abs := filepath.Join(root, rel)
+	var resolved string
+	if _, lerr := os.Lstat(abs); lerr == nil {
+		resolved, err = filepath.EvalSymlinks(abs)
+		if err != nil {
+			// Broken symlink: no resolvable target; os.Root will refuse it.
+			return cleaned, nil
+		}
+	} else {
+		// Target does not exist yet (e.g. upload through an internal directory
+		// symlink): resolve the longest existing ancestor and re-attach the tail.
+		cur := abs
+		var tail []string
+		for {
+			parent := filepath.Dir(cur)
+			tail = append([]string{filepath.Base(cur)}, tail...)
+			if parent == cur {
+				return cleaned, nil
+			}
+			cur = parent
+			if _, serr := os.Lstat(cur); serr == nil {
+				base, rerr := filepath.EvalSymlinks(cur)
+				if rerr != nil {
+					return cleaned, nil
+				}
+				resolved = filepath.Join(append([]string{base}, tail...)...)
+				break
+			}
+			if cur == root {
+				return cleaned, nil
+			}
+		}
 	}
-	relResolved, err := filepath.Rel(root, resolved)
+
+	if !strings.HasPrefix(resolved, realRoot+string(os.PathSeparator)) && resolved != realRoot {
+		return "", ErrSymlinkEscape
+	}
+	relResolved, err := filepath.Rel(realRoot, resolved)
 	if err != nil {
 		return "", err
 	}

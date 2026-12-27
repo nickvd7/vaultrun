@@ -137,6 +137,30 @@ func TestResolvedUserPathFollowsInternalSymlink(t *testing.T) {
 	if got != "/.env" {
 		t.Fatalf("ResolvedUserPath = %q, want /.env", got)
 	}
+
+	// Internal directory symlink with a non-existent target still resolves its ancestor.
+	if err := os.Symlink(".", filepath.Join(m.SessionPath(id), "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = m.ResolvedUserPath(id, "/dirlink/new-secret.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/new-secret.env" {
+		t.Fatalf("ResolvedUserPath(dirlink/new-secret.env) = %q, want /new-secret.env", got)
+	}
+
+	// Escaping symlink returns ErrSymlinkEscape.
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(m.SessionPath(id), "leak")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ResolvedUserPath(id, "/leak"); !errors.Is(err, workspace.ErrSymlinkEscape) {
+		t.Fatalf("ResolvedUserPath(/leak) err = %v, want ErrSymlinkEscape", err)
+	}
 }
 
 func TestSafePathNormalization(t *testing.T) {

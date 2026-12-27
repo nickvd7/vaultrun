@@ -27,6 +27,7 @@ import (
 	dbpkg "github.com/nickvd7/vaultrun/internal/db"
 	"github.com/nickvd7/vaultrun/internal/metrics"
 	"github.com/nickvd7/vaultrun/internal/models"
+	"github.com/nickvd7/vaultrun/internal/policy"
 	"github.com/nickvd7/vaultrun/internal/workspace"
 )
 
@@ -97,8 +98,10 @@ func (fh *FileHandler) Upload(c *gin.Context) {
 		userPath = fileHeader.Filename
 	}
 	// Normalize before policy eval so rules see the same canonical form that
-	// the filesystem will actually use (prevents ./foo/../secret bypass).
+	// the filesystem will actually use (prevents ./foo/../secret and %2eenv bypass).
+	rawPath := userPath
 	if userPath, err = cleanUserPath(userPath); err != nil {
+		fh.auditFileRejected(c, sessionID, rawPath, err.Error())
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -120,8 +123,7 @@ func (fh *FileHandler) Upload(c *gin.Context) {
 		}
 	}
 
-	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, policyFilePath(userPath), true); !d.Allowed {
-		c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
+	if !fh.allowFileAccess(c, sessionID, userPath, true, "write") {
 		return
 	}
 
@@ -214,24 +216,24 @@ func (fh *FileHandler) Download(c *gin.Context) {
 		return
 	}
 
-	userPath := c.Param("path")
-	if userPath == "" || userPath == "/" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
-		return
-	}
-	userPath, err := cleanUserPath(userPath)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
 	// C-2: verify caller owns the session or is an org viewer (download = read).
 	if _, ok := fh.h.checkSessionAccess(c, sessionID, models.OrgRoleViewer); !ok {
 		return
 	}
 
-	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, policyFilePath(userPath), false); !d.Allowed {
-		c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
+	rawPath := c.Param("path")
+	if rawPath == "" || rawPath == "/" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
+		return
+	}
+	userPath, err := cleanUserPath(rawPath)
+	if err != nil {
+		fh.auditFileRejected(c, sessionID, rawPath, err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if !fh.allowFileAccess(c, sessionID, userPath, false, "read") {
 		return
 	}
 
@@ -271,17 +273,6 @@ func (fh *FileHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	userPath := c.Param("path")
-	if userPath == "" || userPath == "/" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
-		return
-	}
-	userPath, err := cleanUserPath(userPath)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
 	// C-2: verify caller owns the session or is an org executor (delete file = write).
 	session, ok := fh.h.checkSessionAccess(c, sessionID, models.OrgRoleExecutor)
 	if !ok {
@@ -290,12 +281,24 @@ func (fh *FileHandler) Delete(c *gin.Context) {
 	if fh.h.refuseFrozen(c, session) {
 		return
 	}
+
+	rawPath := c.Param("path")
+	if rawPath == "" || rawPath == "/" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
+		return
+	}
+	userPath, err := cleanUserPath(rawPath)
+	if err != nil {
+		fh.auditFileRejected(c, sessionID, rawPath, err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	if _, ok := fh.h.consumeStep(c, session, ticketFromQuery(c), "file.delete"); !ok {
 		return
 	}
 
-	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, policyFilePath(userPath), true); !d.Allowed {
-		c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
+	if !fh.allowFileAccess(c, sessionID, userPath, true, "delete") {
 		return
 	}
 
@@ -356,6 +359,12 @@ func (fh *FileHandler) WorkspaceZip(c *gin.Context) {
 	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return nil // skip inaccessible entries
+		}
+		entryPath := "/" + filepath.ToSlash(rel)
+		// Per-file read policy: skip denied entries (and symlink targets that
+		// resolve to a denied path) instead of leaking them via the archive.
+		if !fh.zipEntryAllowed(c, sessionID, entryPath) {
+			return nil
 		}
 		// Symlinks are followed only within the workspace (os.Root refuses
 		// the rest); devices, FIFOs and directories are not archived.
@@ -445,18 +454,114 @@ func uploadErrorMessage(sessionID uuid.UUID, err error) string {
 	return "cannot write a file at this path (a parent is a file, or the path is a directory)"
 }
 
-// cleanUserPath normalizes a path from the request ("./a//b" becomes "/a/b") so
-// policy rules see the form the filesystem will use, but refuses ".." instead
-// of silently resolving it.
+// cleanUserPath normalizes a path from the request ("./a//b" becomes "/a/b",
+// "%2eenv" becomes "/.env") so policy rules see the same canonical form the
+// filesystem will use. It refuses ".." (including percent-encoded forms)
+// instead of silently resolving them. Decoding happens once here; workspace
+// helpers must not decode again.
 func cleanUserPath(raw string) (string, error) {
-	if _, err := workspace.CheckPath(raw); err != nil {
+	decoded, err := workspace.CheckPath(raw)
+	if err != nil {
 		return "", errors.New("path must not contain '..'")
 	}
-	cleaned := filepath.Clean("/" + raw)
+	cleaned := filepath.Clean("/" + decoded)
 	if cleaned == "/" {
 		return "", errors.New("path must name a file or directory below the workspace root")
 	}
 	return cleaned, nil
+}
+
+// allowFileAccess evaluates policy on the requested path and, when the path is
+// a symlink whose target stays in the workspace, also on the resolved target.
+// A denial is audited and answered with 403.
+func (fh *FileHandler) allowFileAccess(c *gin.Context, sessionID uuid.UUID, userPath string, write bool, action string) bool {
+	ctx := c.Request.Context()
+	d := fh.h.policy.EvalFileAccess(ctx, sessionID, policyFilePath(userPath), write)
+	if !d.Allowed {
+		fh.auditFileDenied(c, sessionID, action, userPath, "", d)
+		c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
+		return false
+	}
+	resolved, err := fh.h.ws.ResolvedUserPath(sessionID, userPath)
+	if err != nil {
+		// Outside-workspace symlink: treat like other escape rejections.
+		fh.auditFileRejected(c, sessionID, userPath, err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	if resolved != "" && resolved != userPath {
+		d2 := fh.h.policy.EvalFileAccess(ctx, sessionID, policyFilePath(resolved), write)
+		if !d2.Allowed {
+			fh.auditFileDenied(c, sessionID, action, userPath, resolved, d2)
+			c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
+			return false
+		}
+	}
+	return true
+}
+
+// zipEntryAllowed reports whether a workspace.zip entry may be included.
+// Denied entries are skipped (and audited) without failing the whole archive.
+func (fh *FileHandler) zipEntryAllowed(c *gin.Context, sessionID uuid.UUID, entryPath string) bool {
+	ctx := c.Request.Context()
+	d := fh.h.policy.EvalFileAccess(ctx, sessionID, policyFilePath(entryPath), false)
+	if !d.Allowed {
+		fh.auditFileDenied(c, sessionID, "read", entryPath, "", d)
+		return false
+	}
+	resolved, err := fh.h.ws.ResolvedUserPath(sessionID, entryPath)
+	if err != nil || resolved == "" || resolved == entryPath {
+		return err == nil
+	}
+	d2 := fh.h.policy.EvalFileAccess(ctx, sessionID, policyFilePath(resolved), false)
+	if !d2.Allowed {
+		fh.auditFileDenied(c, sessionID, "read", entryPath, resolved, d2)
+		return false
+	}
+	return true
+}
+
+// auditFileDenied records a hash-chained denial for a policy-blocked file op.
+func (fh *FileHandler) auditFileDenied(c *gin.Context, sessionID uuid.UUID, action, path, resolved string, d policy.Decision) {
+	meta := models.JSONB{
+		"action": action,
+		"path":   truncateAuditPath(path),
+		"reason": d.Reason,
+	}
+	if d.ReasonCode != "" {
+		meta["reason_code"] = d.ReasonCode
+	}
+	if resolved != "" {
+		meta["resolved_path"] = truncateAuditPath(resolved)
+	}
+	fh.h.audit.Log(c.Request.Context(), audit.Event{
+		Actor:     middleware.Actor(c),
+		SessionID: &sessionID,
+		Action:    models.ActionFileDenied,
+		Metadata:  meta,
+	})
+}
+
+func (fh *FileHandler) auditFileRejected(c *gin.Context, sessionID uuid.UUID, rawPath, reason string) {
+	fh.h.audit.Log(c.Request.Context(), audit.Event{
+		Actor:     middleware.Actor(c),
+		SessionID: &sessionID,
+		Action:    models.ActionFileRejected,
+		Metadata: models.JSONB{
+			"path":   truncateAuditPath(rawPath),
+			"reason": reason,
+		},
+	})
+}
+
+// truncateAuditPath caps path length in audit metadata so a hostile client
+// cannot bloat the signed chain with megabyte-long paths.
+func truncateAuditPath(p string) string {
+	const max = 256
+	if len(p) <= max {
+		return p
+	}
+	return p[:max] + "…"
 }
 
 // policyFilePath maps a cleaned workspace-relative API path (e.g. "/script.py")

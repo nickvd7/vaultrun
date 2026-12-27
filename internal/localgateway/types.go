@@ -7,7 +7,10 @@ type ChatRequest struct {
 	Model    string        `json:"model"`
 	Messages []ChatMessage `json:"messages"`
 	Tools    []ToolDef     `json:"tools,omitempty"`
-	Stream   bool          `json:"stream,omitempty"`
+	// ToolChoice is forwarded to OpenAI-compatible upstreams when set; cleared
+	// on the automatic no-tools fallback retry.
+	ToolChoice any `json:"tool_choice,omitempty"`
+	Stream     bool `json:"stream,omitempty"`
 	// Temperature and other sampling params are forwarded as-is via RawExtra
 	// is not used — we re-encode a controlled subset.
 	Temperature *float64 `json:"temperature,omitempty"`

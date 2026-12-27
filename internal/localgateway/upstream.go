@@ -4,12 +4,38 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 )
+
+// UpstreamError is a non-2xx response from an inference upstream.
+// Body is truncated and must never contain operator secrets (keys are only
+// sent in headers, never echoed into this error).
+type UpstreamError struct {
+	Status int
+	Body   string
+}
+
+func (e *UpstreamError) Error() string {
+	return fmt.Sprintf("upstream status %d: %s", e.Status, e.Body)
+}
+
+// IsToolsUnsupported reports whether err is an HTTP 400 indicating the model
+// cannot use tools (e.g. Ollama: "does not support tools").
+func IsToolsUnsupported(err error) bool {
+	var ue *UpstreamError
+	if !errors.As(err, &ue) {
+		return false
+	}
+	if ue.Status != http.StatusBadRequest {
+		return false
+	}
+	return strings.Contains(strings.ToLower(ue.Body), "does not support tools")
+}
 
 // ChatUpstream talks to an OpenAI-compatible inference server.
 type ChatUpstream interface {
@@ -92,7 +118,7 @@ func (u *HTTPUpstream) ChatCompletions(ctx context.Context, req ChatRequest) (*C
 		return nil, fmt.Errorf("read upstream response: %w", err)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("upstream status %d: %s", resp.StatusCode, truncate(string(raw), 512))
+		return nil, &UpstreamError{Status: resp.StatusCode, Body: truncate(string(raw), 512)}
 	}
 	var out ChatResponse
 	if err := json.Unmarshal(raw, &out); err != nil {

@@ -73,6 +73,7 @@ func TestLoadConfigUpstreamAPIKeyTrimmed(t *testing.T) {
 		"LOCAL_GATEWAY_PORT", "LOCAL_GATEWAY_DEFAULT_MODEL", "LOCAL_GATEWAY_PROFILE",
 		"LOCAL_GATEWAY_MODEL_BUDGET", "LOCAL_GATEWAY_MODEL_BALANCED", "LOCAL_GATEWAY_MODEL_QUALITY",
 		"LOCAL_GATEWAY_ACTING_USER_CLAIM", "LOCAL_GATEWAY_VAULTRUN_KEY",
+		"LOCAL_GATEWAY_DISABLE_TOOLS",
 	} {
 		_ = os.Unsetenv(k)
 	}
@@ -83,6 +84,31 @@ func TestLoadConfigUpstreamAPIKeyTrimmed(t *testing.T) {
 	}
 	if cfg.UpstreamAPIKey != "sk-cloud-key" {
 		t.Fatalf("UpstreamAPIKey=%q, want trimmed key", cfg.UpstreamAPIKey)
+	}
+	if cfg.DisableTools {
+		t.Fatal("DisableTools should default false")
+	}
+}
+
+func TestLoadConfigDisableTools(t *testing.T) {
+	t.Setenv("LOCAL_GATEWAY_AUTH_TOKEN", "test-token-16chars")
+	t.Setenv("VAULTRUN_BASE_URL", "http://127.0.0.1:8080")
+	t.Setenv("VAULTRUN_API_KEY", "vr_test")
+	t.Setenv("LOCAL_GATEWAY_DISABLE_TOOLS", "true")
+	for _, k := range []string{
+		"LOCAL_GATEWAY_PORT", "LOCAL_GATEWAY_DEFAULT_MODEL", "LOCAL_GATEWAY_PROFILE",
+		"LOCAL_GATEWAY_MODEL_BUDGET", "LOCAL_GATEWAY_MODEL_BALANCED", "LOCAL_GATEWAY_MODEL_QUALITY",
+		"LOCAL_GATEWAY_ACTING_USER_CLAIM", "LOCAL_GATEWAY_VAULTRUN_KEY",
+		"LOCAL_GATEWAY_UPSTREAM_API_KEY",
+	} {
+		_ = os.Unsetenv(k)
+	}
+	cfg, err := LoadConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.DisableTools {
+		t.Fatal("expected DisableTools=true")
 	}
 }
 

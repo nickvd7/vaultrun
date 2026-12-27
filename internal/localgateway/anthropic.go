@@ -116,7 +116,7 @@ func (u *AnthropicUpstream) ChatCompletions(ctx context.Context, req ChatRequest
 		return nil, fmt.Errorf("read upstream response: %w", err)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("upstream status %d: %s", resp.StatusCode, truncate(string(raw), 512))
+		return nil, &UpstreamError{Status: resp.StatusCode, Body: truncate(string(raw), 512)}
 	}
 	var ar anthropicResponse
 	if err := json.Unmarshal(raw, &ar); err != nil {

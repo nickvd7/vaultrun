@@ -20,6 +20,9 @@ export LOCAL_GATEWAY_UPSTREAM_URL=http://127.0.0.1:11434
 #   Gemini:        https://generativelanguage.googleapis.com + key (+ provider=gemini|auto)
 # export LOCAL_GATEWAY_UPSTREAM_API_KEY=sk-...
 export LOCAL_GATEWAY_DEFAULT_MODEL=llama3.2
+# Chat-only models (Gemma 2, SmolLM2, …): LOCAL_GATEWAY_DISABLE_TOOLS=true
+# Or leave tools on — a single automatic no-tools retry runs on Ollama's
+# "does not support tools" 400.
 ./bin/vaultrun-local
 ```
 

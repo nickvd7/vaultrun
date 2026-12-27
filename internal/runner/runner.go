@@ -382,6 +382,21 @@ func (r *Runner) prepareRun(ctx context.Context, req RunRequest) (*models.Run, e
 	}
 
 	if d := r.hook.EvalCommand(ctx, req.SessionID, req.Command, req.Args); !d.Allowed {
+		if r.audit != nil {
+			sidCopy := req.SessionID
+			r.audit.Log(ctx, audit.Event{
+				Actor:     req.Actor,
+				SessionID: &sidCopy,
+				Action:    models.ActionCommandDenied,
+				Metadata: models.JSONB{
+					"command":     req.Command,
+					"args_count":  len(req.Args),
+					"args":        redactSensitiveArgs(req.Args),
+					"reason":      d.Reason,
+					"reason_code": d.ReasonCode,
+				},
+			})
+		}
 		return nil, fmt.Errorf("command denied by policy: %s", d.Reason)
 	}
 

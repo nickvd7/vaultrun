@@ -68,17 +68,23 @@ func (m *Manager) Delete(sessionID uuid.UUID) error {
 	return os.RemoveAll(m.sessionPath(sessionID))
 }
 
-// ErrPathTraversal is returned for a path with a ".." component.
+// ErrPathTraversal is returned for a path with a ".." component or NUL byte.
 var ErrPathTraversal = errors.New("path traversal detected")
 
-// CheckPath rejects a user-provided path that contains a ".." component and
-// returns the path with percent-encoding fully decoded. Callers use it to
-// answer with an error instead of quietly rewriting "../x" to "/x".
+// ErrSymlinkEscape is returned when a symlink resolves outside the workspace.
+var ErrSymlinkEscape = errors.New("symlink escape detected")
+
+// CheckPath rejects a user-provided path that contains a ".." component or
+// NUL byte and returns the path with percent-encoding fully decoded. Callers
+// use it to answer with an error instead of quietly rewriting "../x" to "/x".
 //
 // The path is URL-decoded in a loop until stable to catch double/triple-encoded
-// traversals (%252e%252e%2f), and the check is per component, not
-// strings.Contains, so "foo..txt" stays valid.
+// traversals (%252e%252e%2f) and encoded NUL bytes (%00), and the check is per
+// component, not strings.Contains, so "foo..txt" stays valid.
 func CheckPath(userPath string) (string, error) {
+	if strings.ContainsRune(userPath, 0) {
+		return "", ErrPathTraversal
+	}
 	decoded := userPath
 	for {
 		next, err := url.PathUnescape(decoded)
@@ -86,6 +92,9 @@ func CheckPath(userPath string) (string, error) {
 			break
 		}
 		decoded = next
+	}
+	if strings.ContainsRune(decoded, 0) {
+		return "", ErrPathTraversal
 	}
 	for _, part := range strings.Split(filepath.ToSlash(decoded), "/") {
 		if part == ".." {
@@ -96,19 +105,22 @@ func CheckPath(userPath string) (string, error) {
 }
 
 // SafePath resolves a user-provided path within the workspace, enforcing:
-//  1. URL-decoded (loop until stable) to catch double/triple-encoded traversals
-//  2. No ".." path components (checked after full decoding, before Clean)
+//  1. No ".." path components (checked after full URL-decoding for detection)
+//  2. The on-disk path uses the path as given (no second URL-decode) so it
+//     matches policy evaluation on the same string
 //  3. Resolved path stays inside the workspace root (filepath.Clean + HasPrefix)
 func (m *Manager) SafePath(sessionID uuid.UUID, userPath string) (string, error) {
-	decoded, err := CheckPath(userPath)
-	if err != nil {
+	if _, err := CheckPath(userPath); err != nil {
 		return "", err
 	}
 
 	root := m.sessionPath(sessionID)
 	// filepath.Clean eliminates any remaining "." components and double slashes;
 	// joining with the root ensures the result is absolute and inside root.
-	cleaned := filepath.Clean("/" + decoded)
+	// Do not URL-decode here: handlers pass cleanUserPath output (decoded once
+	// for policy). Decoding again would turn a policy-checked "%2eenv" into
+	// ".env" on disk.
+	cleaned := filepath.Clean("/" + userPath)
 	resolved := filepath.Join(root, cleaned)
 
 	// Belt-and-suspenders: trailing-separator HasPrefix prevents
@@ -180,16 +192,91 @@ func (m *Manager) ListEntries(sessionID uuid.UUID) ([]Entry, error) {
 
 // relPath turns a user path into a path relative to the workspace root, or
 // "." for the root itself, after the same checks as SafePath.
+//
+// Percent-encoding is NOT applied to the on-disk path. Callers that accept
+// HTTP/form input must normalize via CheckPath/cleanUserPath first so policy
+// evaluation and the filesystem see the same canonical path. Decoding here
+// would reintroduce the classic double-decode bypass (policy sees "%2eenv",
+// disk sees ".env").
 func relPath(userPath string) (string, error) {
-	decoded, err := CheckPath(userPath)
-	if err != nil {
+	if _, err := CheckPath(userPath); err != nil {
 		return "", err
 	}
-	cleaned := filepath.Clean("/" + decoded)
+	cleaned := filepath.Clean("/" + userPath)
 	if cleaned == "/" {
 		return ".", nil
 	}
 	return strings.TrimPrefix(cleaned, "/"), nil
+}
+
+// ResolvedUserPath returns the workspace-relative path after following
+// symlinks that stay inside the session workspace (e.g. "/link.txt" → "/.env",
+// or "/dirlink/.env" → "/.env" even before ".env" exists).
+//
+// If userPath does not exist and has no symlinked ancestor, or is a broken
+// symlink, the cleaned input path is returned so callers can evaluate policy
+// on the requested name and let os.Root handle missing/broken links.
+// Symlinks that resolve outside the workspace return ErrSymlinkEscape.
+func (m *Manager) ResolvedUserPath(sessionID uuid.UUID, userPath string) (string, error) {
+	rel, err := relPath(userPath)
+	if err != nil {
+		return "", err
+	}
+	cleaned := filepath.Clean("/" + userPath)
+	if rel == "." {
+		return cleaned, nil
+	}
+	root := m.sessionPath(sessionID)
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return cleaned, nil
+	}
+
+	abs := filepath.Join(root, rel)
+	var resolved string
+	if _, lerr := os.Lstat(abs); lerr == nil {
+		resolved, err = filepath.EvalSymlinks(abs)
+		if err != nil {
+			// Broken symlink: no resolvable target; os.Root will refuse it.
+			return cleaned, nil
+		}
+	} else {
+		// Target does not exist yet (e.g. upload through an internal directory
+		// symlink): resolve the longest existing ancestor and re-attach the tail.
+		cur := abs
+		var tail []string
+		for {
+			parent := filepath.Dir(cur)
+			tail = append([]string{filepath.Base(cur)}, tail...)
+			if parent == cur {
+				return cleaned, nil
+			}
+			cur = parent
+			if _, serr := os.Lstat(cur); serr == nil {
+				base, rerr := filepath.EvalSymlinks(cur)
+				if rerr != nil {
+					return cleaned, nil
+				}
+				resolved = filepath.Join(append([]string{base}, tail...)...)
+				break
+			}
+			if cur == root {
+				return cleaned, nil
+			}
+		}
+	}
+
+	if !strings.HasPrefix(resolved, realRoot+string(os.PathSeparator)) && resolved != realRoot {
+		return "", ErrSymlinkEscape
+	}
+	relResolved, err := filepath.Rel(realRoot, resolved)
+	if err != nil {
+		return "", err
+	}
+	if relResolved == "." {
+		return "/", nil
+	}
+	return "/" + filepath.ToSlash(relResolved), nil
 }
 
 // ErrNotFound means a workspace path does not exist, or leads out of the

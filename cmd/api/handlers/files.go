@@ -120,7 +120,7 @@ func (fh *FileHandler) Upload(c *gin.Context) {
 		}
 	}
 
-	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, userPath, true); !d.Allowed {
+	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, policyFilePath(userPath), true); !d.Allowed {
 		c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
 		return
 	}
@@ -230,7 +230,7 @@ func (fh *FileHandler) Download(c *gin.Context) {
 		return
 	}
 
-	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, userPath, false); !d.Allowed {
+	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, policyFilePath(userPath), false); !d.Allowed {
 		c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
 		return
 	}
@@ -294,7 +294,7 @@ func (fh *FileHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, userPath, true); !d.Allowed {
+	if d := fh.h.policy.EvalFileAccess(c.Request.Context(), sessionID, policyFilePath(userPath), true); !d.Allowed {
 		c.JSON(http.StatusForbidden, gin.H{"error": "file access denied by policy"})
 		return
 	}
@@ -457,4 +457,22 @@ func cleanUserPath(raw string) (string, error) {
 		return "", errors.New("path must name a file or directory below the workspace root")
 	}
 	return cleaned, nil
+}
+
+// policyFilePath maps a cleaned workspace-relative API path (e.g. "/script.py")
+// to the canonical container path Rego policies evaluate
+// (e.g. "/workspace/script.py").
+//
+// The host workspace directory is bind-mounted at /workspace inside the
+// sandbox, so a file stored as {session}/script.py is /workspace/script.py
+// in the container. Bundled policies (production.rego, restrictive.rego)
+// require startswith(input.path, "/workspace/") for writes; passing the
+// API path "/script.py" directly caused a false 403.
+//
+// Paths that already start with "/workspace" are not stripped: uploading
+// path="/workspace/script.py" writes session/workspace/script.py on disk
+// (container /workspace/workspace/script.py), and policy sees that same
+// location. DB / API responses keep the cleaned userPath unchanged.
+func policyFilePath(cleanedUserPath string) string {
+	return "/workspace" + cleanedUserPath
 }

@@ -70,6 +70,8 @@ func TestCleanUserPathToPolicyFilePath(t *testing.T) {
 		{"sub/dir/file.py", "/sub/dir/file.py", "/workspace/sub/dir/file.py"},
 		{"/workspace/script.py", "/workspace/script.py", "/workspace/workspace/script.py"},
 		{".env", "/.env", "/workspace/.env"},
+		{"%2eenv", "/.env", "/workspace/.env"}, // decoded once before policy
+		{"percent%41.txt", "/percentA.txt", "/workspace/percentA.txt"},
 		{".ssh/id_rsa", "/.ssh/id_rsa", "/workspace/.ssh/id_rsa"},
 		{"/etc/passwd", "/etc/passwd", "/workspace/etc/passwd"},
 		{"./x", "/x", "/workspace/x"},
@@ -321,6 +323,7 @@ func fileTestRouter(fh *FileHandler) *gin.Engine {
 	r.POST("/api/v1/sessions/:id/files", fh.Upload)
 	r.GET("/api/v1/sessions/:id/files/*path", fh.Download)
 	r.DELETE("/api/v1/sessions/:id/files/*path", fh.Delete)
+	r.GET("/api/v1/sessions/:id/workspace.zip", fh.WorkspaceZip)
 	return r
 }
 
@@ -457,6 +460,7 @@ func TestUploadRejectedByPolicyOutsideWorkspaceSemantics(t *testing.T) {
 			r := fileTestRouter(fh)
 
 			expectSession(mock, sid)
+			expectAuditInsert(mock) // file.rejected
 			body, ct := multipartUpload(t, "x", raw, []byte("x"))
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+sid.String()+"/files", body)
 			req.Header.Set("Content-Type", ct)
@@ -501,6 +505,7 @@ allow_file if {
 	}
 
 	expectSession(mock, sid)
+	expectAuditInsert(mock) // file.denied
 	body, ct := multipartUpload(t, "script.py", "script.py", []byte("y"))
 	req := httptest.NewRequest(http.MethodPost, base+"/files", body)
 	req.Header.Set("Content-Type", ct)
@@ -515,6 +520,7 @@ allow_file if {
 
 	cap.paths = nil
 	expectSession(mock, sid)
+	expectAuditInsert(mock) // file.denied
 	req = httptest.NewRequest(http.MethodGet, base+"/files/script.py", nil)
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -525,6 +531,7 @@ allow_file if {
 
 	cap.paths = nil
 	expectSession(mock, sid)
+	expectAuditInsert(mock) // file.denied
 	req = httptest.NewRequest(http.MethodDelete, base+"/files/script.py", nil)
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)

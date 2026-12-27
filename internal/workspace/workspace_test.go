@@ -98,6 +98,71 @@ func TestPathTraversalPrevention(t *testing.T) {
 	}
 }
 
+// TestWriteFileDoesNotDoubleDecode ensures workspace writes use the path as
+// given after CheckPath rejection of encoded "..". Handlers decode once via
+// cleanUserPath; decoding again here would bypass policy on "%2eenv".
+func TestWriteFileDoesNotDoubleDecode(t *testing.T) {
+	m, _ := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+
+	// Literal "%2eenv" (as if policy evaluated that name) must create that file
+	// name — not ".env".
+	n, err := m.WriteFile(id, "/%2eenv", strings.NewReader("x"), 1024)
+	if err != nil || n != 1 {
+		t.Fatalf("WriteFile(/%%2eenv): n=%d err=%v", n, err)
+	}
+	if _, err := m.OpenFile(id, "/%2eenv"); err != nil {
+		t.Fatalf("OpenFile(/%%2eenv): %v", err)
+	}
+	if _, err := m.OpenFile(id, "/.env"); err == nil {
+		t.Fatal("WriteFile must not decode %2eenv into .env")
+	}
+}
+
+func TestResolvedUserPathFollowsInternalSymlink(t *testing.T) {
+	m, _ := newManager(t)
+	id := uuid.New()
+	m.Create(id)
+	if _, err := m.WriteFile(id, "/.env", strings.NewReader("s"), 1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".env", filepath.Join(m.SessionPath(id), "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.ResolvedUserPath(id, "/link.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/.env" {
+		t.Fatalf("ResolvedUserPath = %q, want /.env", got)
+	}
+
+	// Internal directory symlink with a non-existent target still resolves its ancestor.
+	if err := os.Symlink(".", filepath.Join(m.SessionPath(id), "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = m.ResolvedUserPath(id, "/dirlink/new-secret.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/new-secret.env" {
+		t.Fatalf("ResolvedUserPath(dirlink/new-secret.env) = %q, want /new-secret.env", got)
+	}
+
+	// Escaping symlink returns ErrSymlinkEscape.
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(m.SessionPath(id), "leak")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ResolvedUserPath(id, "/leak"); !errors.Is(err, workspace.ErrSymlinkEscape) {
+		t.Fatalf("ResolvedUserPath(/leak) err = %v, want ErrSymlinkEscape", err)
+	}
+}
+
 func TestSafePathNormalization(t *testing.T) {
 	m, _ := newManager(t)
 	id := uuid.New()

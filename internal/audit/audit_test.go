@@ -50,6 +50,50 @@ func TestSignatureSurvivesStorageRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDenialAuditEntriesVerify ensures command/file denial metadata is covered
+// by the same HMAC scheme as successful events (chain-compatible field set).
+func TestDenialAuditEntriesVerify(t *testing.T) {
+	l := New(nil, "denial-hmac-key")
+	sid := uuid.New()
+	cases := []*models.AuditLog{
+		{
+			ID: uuid.New(), Timestamp: time.Now().UTC().Truncate(time.Microsecond),
+			Actor: "master", SessionID: &sid, Action: models.ActionCommandDenied,
+			Metadata: models.JSONB{
+				"command": "bash", "args_count": float64(2), "args": []any{"-c", "id"},
+				"reason": "command blocked by policy: bash", "reason_code": "policy.explicit_deny",
+			},
+		},
+		{
+			ID: uuid.New(), Timestamp: time.Now().UTC().Truncate(time.Microsecond),
+			Actor: "master", SessionID: &sid, Action: models.ActionFileDenied,
+			Metadata: models.JSONB{
+				"action": "read", "path": "/.env", "reason": "dotenv denied",
+				"reason_code": "policy.explicit_deny", "resolved_path": "/.env",
+			},
+		},
+		{
+			ID: uuid.New(), Timestamp: time.Now().UTC().Truncate(time.Microsecond),
+			Actor: "master", SessionID: &sid, Action: models.ActionFileRejected,
+			Metadata: models.JSONB{"path": "../etc/passwd", "reason": "path must not contain '..'"},
+		},
+	}
+	var prev string
+	for i, e := range cases {
+		seq := int64(i + 1)
+		e.Seq = &seq
+		e.PrevSig = prev
+		e.Sig = l.sign(e)
+		if !strings.HasPrefix(e.Sig, ChainSigPrefix) {
+			t.Fatalf("%s: want chained sig prefix, got %q", e.Action, e.Sig)
+		}
+		if !l.VerifyAuditSig(roundTrip(t, e)) {
+			t.Fatalf("%s: denial entry must verify after round trip", e.Action)
+		}
+		prev = e.Sig
+	}
+}
+
 func TestTamperedEntryFailsVerification(t *testing.T) {
 	l := New(nil, "k")
 	e := newEntry()

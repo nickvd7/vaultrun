@@ -36,12 +36,15 @@ const (
 	ActionCommandStarted  = "command.started"
 	ActionCommandFinished = "command.finished"
 	ActionCommandFailed   = "command.failed"
+	ActionCommandDenied   = "command.denied"
 	ActionAPIKeyCreated   = "apikey.created"
 	ActionAPIKeyRevoked   = "apikey.revoked"
 	ActionAPIKeyDeleted   = "apikey.deleted"
 	ActionAPIKeySecrets   = "apikey.secrets_updated"
 	ActionSecretDenied    = "secret.denied"
 	ActionFileDeleted     = "file.deleted"
+	ActionFileDenied      = "file.denied"   // policy denied read/write/delete
+	ActionFileRejected    = "file.rejected" // invalid/traversal path rejected before policy
 	ActionSessionExpired  = "session.expired" // emitted by background cleanup goroutine
 
 	// Org actions

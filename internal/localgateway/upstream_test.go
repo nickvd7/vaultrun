@@ -3,6 +3,7 @@ package localgateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -172,6 +173,39 @@ func TestHTTPUpstreamBaseURLEndingInV1(t *testing.T) {
 	}
 	if gotPath != "/v1/models" {
 		t.Fatalf("path=%q, want /v1/models (no /v1/v1)", gotPath)
+	}
+}
+
+func TestIsToolsUnsupported(t *testing.T) {
+	if !IsToolsUnsupported(&UpstreamError{Status: 400, Body: `gemma2 does not support tools`}) {
+		t.Fatal("expected tools-unsupported match")
+	}
+	if IsToolsUnsupported(&UpstreamError{Status: 400, Body: `context length exceeded`}) {
+		t.Fatal("unrelated 400 must not match")
+	}
+	if IsToolsUnsupported(&UpstreamError{Status: 500, Body: `does not support tools`}) {
+		t.Fatal("non-400 must not match")
+	}
+	if IsToolsUnsupported(fmt.Errorf("upstream status 400: does not support tools")) {
+		t.Fatal("plain errors must not match (need typed UpstreamError)")
+	}
+}
+
+func TestHTTPUpstreamToolsUnsupportedTypedError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"gemma2:2b does not support tools"}`))
+	}))
+	defer ts.Close()
+
+	up := NewHTTPUpstream(ts.URL, 5*time.Second, "")
+	_, err := up.ChatCompletions(context.Background(), ChatRequest{
+		Model:    "gemma2",
+		Messages: []ChatMessage{{Role: "user", Content: "hi"}},
+		Tools:    vaultRunToolDefs(),
+	})
+	if !IsToolsUnsupported(err) {
+		t.Fatalf("expected IsToolsUnsupported, got %v", err)
 	}
 }
 

@@ -100,4 +100,64 @@ func TestValidateCommand(t *testing.T) {
 	if err := validateCommand("python\x00", nil); err == nil {
 		t.Fatal("expected null reject")
 	}
+	if err := validateCommand("echo hello", nil); err == nil || !isCommandWhitespaceError(err) {
+		t.Fatalf("expected whitespace reject, got %v", err)
+	}
+}
+
+func TestRunCommandWhitespaceHintJSON(t *testing.T) {
+	hint := runCommandWhitespaceHint("echo hello")
+	if !strings.Contains(hint, `"command":"echo"`) {
+		t.Fatalf("hint missing example command: %s", hint)
+	}
+	if !strings.Contains(hint, `"args":["hello"]`) {
+		t.Fatalf("hint missing example args: %s", hint)
+	}
+	if !strings.Contains(hint, "NO spaces") {
+		t.Fatalf("hint missing guidance: %s", hint)
+	}
+}
+
+func TestExecuteToolRunCommandWhitespaceHint(t *testing.T) {
+	vr := newMockVR()
+	g := New(testConfig(), vr, &mockUpstream{})
+	ctx := context.Background()
+	sess, err := vr.CreateSession(ctx, vaultrun.CreateSessionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.executeTool(ctx, sess.ID, toolRunCommand, `{"command":"echo hello"}`)
+	if err == nil {
+		t.Fatal("expected whitespace error")
+	}
+	if !isCommandWhitespaceError(err) {
+		t.Fatalf("err=%v", err)
+	}
+	if !strings.Contains(out, `{"command":"echo"`) && !strings.Contains(out, `"command":"echo"`) {
+		t.Fatalf("expected actionable JSON hint, got %s", out)
+	}
+	if vr.runs != 0 {
+		t.Fatalf("must not call VaultRun Run on whitespace command, runs=%d", vr.runs)
+	}
+}
+
+func TestVaultRunToolDefsRunCommandMentionsSplit(t *testing.T) {
+	defs := vaultRunToolDefs()
+	var run *ToolDef
+	for i := range defs {
+		if defs[i].Function.Name == toolRunCommand {
+			run = &defs[i]
+			break
+		}
+	}
+	if run == nil {
+		t.Fatal("missing vaultrun_run_command")
+	}
+	if !strings.Contains(run.Function.Description, "NO spaces") {
+		t.Fatalf("description should stress no spaces: %s", run.Function.Description)
+	}
+	params := string(run.Function.Parameters)
+	if !strings.Contains(params, "no spaces") && !strings.Contains(params, "NO spaces") && !strings.Contains(params, "Single executable") {
+		t.Fatalf("parameters should describe single executable: %s", params)
+	}
 }

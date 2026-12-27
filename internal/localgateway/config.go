@@ -66,6 +66,9 @@ type Config struct {
 	MaxRunTimeoutSeconds int
 	// CaptureMissions saves successful VaultRun tool sequences as missions.
 	CaptureMissions bool
+	// DisableTools omits VaultRun (and client) tool definitions from upstream
+	// chat requests. Use for chat-only models that reject tools (e.g. Gemma 2).
+	DisableTools bool
 }
 
 // LoadConfigFromEnv reads configuration from environment variables.
@@ -98,6 +101,7 @@ func LoadConfigFromEnv() (Config, error) {
 		MaxRunTimeoutSeconds: envInt("LOCAL_GATEWAY_MAX_RUN_TIMEOUT_SEC", 300),
 		// Default on — local AI workflows become owned assets. Disable with =false.
 		CaptureMissions: envOr("LOCAL_GATEWAY_CAPTURE_MISSIONS", "true") != "false",
+		DisableTools:    envOr("LOCAL_GATEWAY_DISABLE_TOOLS", "false") == "true",
 	}
 	cfg.ListenAddr = normalizeListenAddr(cfg.ListenAddr)
 	return cfg, cfg.Validate()

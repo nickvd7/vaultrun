@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -25,13 +26,16 @@ func vaultRunToolDefs() []ToolDef {
 		{
 			Type: "function",
 			Function: ToolFunction{
-				Name:        toolRunCommand,
-				Description: "Execute a command inside the VaultRun sandbox (Docker exec; no shell). Prefer argv-style args over shell strings.",
+				Name: toolRunCommand,
+				Description: "Execute a command inside the VaultRun sandbox via Docker exec (NOT a shell). " +
+					"CRITICAL: `command` must be a single executable name with NO spaces and NO arguments. " +
+					"Put every argument in `args`. Correct: {\"command\":\"echo\",\"args\":[\"hello\"]}. " +
+					"Wrong: {\"command\":\"echo hello\"} — that will fail.",
 				Parameters: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"command":{"type":"string","description":"Executable to run (e.g. python)"},
-						"args":{"type":"array","items":{"type":"string"},"description":"Arguments (no shell expansion)"},
+						"command":{"type":"string","description":"Single executable name only — no spaces, no arguments. Examples: echo, python, ls. Never \"echo hello\" or \"python -c ...\"."},
+						"args":{"type":"array","items":{"type":"string"},"description":"Argument list for the executable (no shell expansion). Example for echo hello: [\"hello\"]."},
 						"timeout_seconds":{"type":"integer","description":"Optional timeout in seconds"},
 						"step_id":{"type":"string","description":"Allowed unused step to spend. Required when STEP_ENFORCE is on."},
 						"case_id":{"type":"string"},
@@ -192,6 +196,10 @@ func (g *Gateway) executeTool(ctx context.Context, sessionID, name, argumentsJSO
 			return "", fmt.Errorf("invalid arguments: %w", err)
 		}
 		if err := validateCommand(args.Command, args.Args); err != nil {
+			// Return actionable JSON so small models can self-correct next turn.
+			if isCommandWhitespaceError(err) {
+				return runCommandWhitespaceHint(args.Command), err
+			}
 			return "", err
 		}
 		timeout := args.TimeoutSeconds
@@ -214,6 +222,9 @@ func (g *Gateway) executeTool(ctx context.Context, sessionID, name, argumentsJSO
 			StepTicket:     ticket,
 		})
 		if err != nil {
+			if isVaultRunInvalidCommandError(err) {
+				return runCommandWhitespaceHint(args.Command), err
+			}
 			return "", err
 		}
 		return formatRunResult(run, g.cfg.MaxToolResultBytes), nil
@@ -303,6 +314,9 @@ func (g *Gateway) executeTool(ctx context.Context, sessionID, name, argumentsJSO
 	return "", fmt.Errorf("unhandled tool %q", name)
 }
 
+// errCommandWhitespace marks a command that embeds spaces/args in the executable field.
+var errCommandWhitespace = fmt.Errorf("command contains whitespace")
+
 func validateCommand(command string, args []string) error {
 	command = strings.TrimSpace(command)
 	if command == "" {
@@ -310,6 +324,9 @@ func validateCommand(command string, args []string) error {
 	}
 	if strings.ContainsRune(command, 0) {
 		return fmt.Errorf("command contains null byte")
+	}
+	if strings.ContainsAny(command, " \t\r\n") {
+		return errCommandWhitespace
 	}
 	// Absolute paths are OK (e.g. /usr/bin/python); reject traversal segments.
 	if strings.Contains(command, "..") {
@@ -330,6 +347,42 @@ func validateCommand(command string, args []string) error {
 		}
 	}
 	return nil
+}
+
+func isCommandWhitespaceError(err error) bool {
+	return err != nil && errors.Is(err, errCommandWhitespace)
+}
+
+// isVaultRunInvalidCommandError detects API 400s that reject a shell-style command line.
+func isVaultRunInvalidCommandError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "command must be the executable only") ||
+		(strings.Contains(msg, "api error 400") && strings.Contains(msg, "command"))
+}
+
+// runCommandWhitespaceHint returns actionable JSON so small models can fix the call.
+func runCommandWhitespaceHint(command string) string {
+	first := "echo"
+	if fields := strings.Fields(strings.TrimSpace(command)); len(fields) > 0 {
+		first = fields[0]
+	}
+	payload := map[string]any{
+		"error": "command must be a single executable name with NO spaces or arguments. " +
+			"Put the executable in \"command\" and every parameter in \"args\". " +
+			"Correct example: {\"command\": \"echo\", \"args\": [\"hello\"]}. " +
+			"Wrong: {\"command\": \"echo hello\"}.",
+		"got_command": command,
+		"example": map[string]any{
+			"command": first,
+			"args":    []string{"hello"},
+		},
+		"hint": fmt.Sprintf("Retry vaultrun_run_command with {\"command\": %q, \"args\": [...]} — never put arguments inside command.", first),
+	}
+	b, _ := json.Marshal(payload)
+	return string(b)
 }
 
 func formatRunResult(run *vaultrun.Run, maxBytes int) string {

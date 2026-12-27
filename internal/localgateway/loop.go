@@ -9,11 +9,14 @@ import (
 	"github.com/google/uuid"
 )
 
+const headerToolsDisabled = "X-VaultRun-Tools-Disabled"
+
 // LoopResult is the final chat response plus the bound session id.
 type LoopResult struct {
-	Response  *ChatResponse
-	SessionID string
-	Stream    bool
+	Response      *ChatResponse
+	SessionID     string
+	Stream        bool
+	ToolsDisabled bool // true when tools were omitted (config or fallback)
 }
 
 // RunChatLoop proxies the request to the upstream model, executes VaultRun
@@ -39,14 +42,24 @@ func (g *Gateway) RunChatLoop(ctx context.Context, req ChatRequest, conversation
 	}
 
 	messages := append([]ChatMessage(nil), req.Messages...)
-	tools := mergeTools(req.Tools)
+	toolsDisabled := g.cfg.DisableTools
+	var tools []ToolDef
+	var toolChoice any
+	if !toolsDisabled {
+		tools = mergeTools(req.Tools)
+		toolChoice = req.ToolChoice
+	}
 	var captured []capturedStep
+	// allowToolsFallback: one automatic retry without tools when upstream
+	// rejects tool-capable requests (e.g. Ollama chat-only models).
+	allowToolsFallback := !toolsDisabled && len(tools) > 0
 
 	for i := 0; i < g.cfg.MaxToolLoops; i++ {
 		upReq := ChatRequest{
 			Model:       model,
 			Messages:    messages,
 			Tools:       tools,
+			ToolChoice:  toolChoice,
 			Stream:      false, // always buffer upstream; stream only the final answer
 			Temperature: req.Temperature,
 			MaxTokens:   req.MaxTokens,
@@ -54,6 +67,16 @@ func (g *Gateway) RunChatLoop(ctx context.Context, req ChatRequest, conversation
 		}
 		resp, err := g.upstream.ChatCompletions(ctx, upReq)
 		if err != nil {
+			if allowToolsFallback && IsToolsUnsupported(err) {
+				slog.Info("localgateway: upstream does not support tools; retrying without tools",
+					"model", model)
+				tools = nil
+				toolChoice = nil
+				toolsDisabled = true
+				allowToolsFallback = false // single retry only — never loop
+				i--                        // do not consume a tool-loop iteration
+				continue
+			}
 			return nil, &GatewayError{Status: 502, Code: "upstream_error", Message: err.Error()}
 		}
 		if len(resp.Choices) == 0 {
@@ -74,7 +97,12 @@ func (g *Gateway) RunChatLoop(ctx context.Context, req ChatRequest, conversation
 				resp.Model = model
 			}
 			g.captureMissionBestEffort(ctx, conversationKey, sessionID, captured)
-			return &LoopResult{Response: resp, SessionID: sessionID, Stream: req.Stream}, nil
+			return &LoopResult{
+				Response:      resp,
+				SessionID:     sessionID,
+				Stream:        req.Stream,
+				ToolsDisabled: toolsDisabled,
+			}, nil
 		}
 
 		messages = append(messages, ChatMessage{
@@ -102,7 +130,11 @@ func (g *Gateway) RunChatLoop(ctx context.Context, req ChatRequest, conversation
 				if execErr != nil {
 					slog.Warn("localgateway: tool failed",
 						"tool", name, "session_id", sessionID, "err", execErr)
-					result = fmt.Sprintf(`{"error":%q}`, execErr.Error())
+					if out != "" {
+						result = out
+					} else {
+						result = fmt.Sprintf(`{"error":%q}`, execErr.Error())
+					}
 				} else {
 					result = out
 					captured = append(captured, capturedStep{

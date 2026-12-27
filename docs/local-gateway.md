@@ -132,6 +132,7 @@ Auto-created sessions use `LOCAL_GATEWAY_DEFAULT_IMAGE` (default `python:3.12-sl
 | `LOCAL_GATEWAY_RUN_TIMEOUT_SEC` | `60` | Default sandbox run timeout |
 | `LOCAL_GATEWAY_MAX_RUN_TIMEOUT_SEC` | `300` | Hard cap for run timeouts |
 | `LOCAL_GATEWAY_CAPTURE_MISSIONS` | `true` | Persist successful VaultRun tool sequences as missions |
+| `LOCAL_GATEWAY_DISABLE_TOOLS` | `false` | When `true`, omit VaultRun/client tool definitions from upstream requests so chat-only models (e.g. Gemma 2, SmolLM2 on Ollama) work without failing. When `false` (default), a single automatic retry without `tools`/`tool_choice` runs if the upstream returns HTTP 400 `"does not support tools"`; the response then includes `X-VaultRun-Tools-Disabled: true` |
 
 ## Streaming
 
@@ -153,6 +154,13 @@ See [`examples/local-gateway/`](../examples/local-gateway/) for Open WebUI, Cont
 | `X-VaultRun-Conversation-Id` | request | Sticky session key (optional) |
 | `X-VaultRun-Session-Id` | request | Pin to an existing session UUID (optional) |
 | `X-VaultRun-Session-Id` | response | Session used for this completion |
+| `X-VaultRun-Tools-Disabled` | response | `true` when tools were omitted (`LOCAL_GATEWAY_DISABLE_TOOLS` or automatic no-tools fallback) |
+
+## Chat-only / small models
+
+- Set `LOCAL_GATEWAY_DISABLE_TOOLS=true` for models that never support tools.
+- Otherwise leave tools enabled: if Ollama (or another upstream) answers `400` with `"does not support tools"`, the gateway retries that request once without tools instead of returning `502`.
+- `vaultrun_run_command` requires `command` to be a single executable (no spaces). Arguments belong in `args` — e.g. `{"command":"echo","args":["hello"]}`. Whitespace in `command` returns an actionable JSON tool error so small models can self-correct on the next turn.
 
 ## Security posture
 

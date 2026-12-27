@@ -16,6 +16,7 @@ Additive OpenAI-compatible HTTP gateway that sits between an upstream model and 
 - Auto session create / sticky conversation / explicit session pin
 - Optional mission auto-capture from successful tool loops
 - Bearer auth, per-IP rate limit, body/tool/loop caps, path & command validation
+- Optional `LOCAL_GATEWAY_DISABLE_TOOLS` and automatic single no-tools retry when upstream returns HTTP 400 `"does not support tools"` (`X-VaultRun-Tools-Disabled` response header)
 - Client recipes: `examples/local-gateway/`
 
 ## Non-goals

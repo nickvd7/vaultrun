@@ -18,9 +18,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **SAML SP certificate env vars** are `SAML_CERT_FILE` / `SAML_KEY_FILE` (not `SAML_SP_*`).
 - **Hybrid post-quantum evidence signing** (`ed25519+ml-dsa-44`) needs Go 1.27 and `EVIDENCE_MLDSA_KEY`. `evidence verify --pq-key` refuses packs that claim only Ed25519 (downgrade protection). Verify pre-hybrid packs without `--pq-key`.
 - **Multi-provider `vaultrun-local`:** set `LOCAL_GATEWAY_UPSTREAM_API_KEY` for cloud upstreams, `LOCAL_GATEWAY_UPSTREAM_PROVIDER` (`auto`/`openai`/`anthropic`/`gemini`) for the wire protocol, and `LOCAL_GATEWAY_DISABLE_TOOLS=true` for chat-only models.
+- **Update mounted Rego policies with the API binary.** Deployments that mount `policy/production.rego` or `policy/restrictive.rego` should refresh those files alongside the upgrade so the hardened command blocklists take effect.
 - Rebuild and restart the API (and dashboard). Python package `vaultrun-sdk` 1.0.0 matches this release. Rebuild Enterprise overlays against this core; tag the private overlay `v1.0.0` if you keep release tags in sync.
 
 ### Fixed
+- **File-access policy sees `/workspace/...` paths.** Uploads, downloads and deletes evaluate `EvalFileAccess` with the canonical container path, so `policy/production.rego` and `policy/restrictive.rego` allow normal workspace file operations instead of denying host-path evaluations.
 - **SSO browser error UX.** After a failed OIDC callback or SAML ACS (VaultRun Enterprise), browsers are redirected to `SSO_POST_LOGIN_URL` with a safe `?error=authentication_failed` query instead of raw JSON. The dashboard sign-in screen shows an error banner and strips the query. `Accept: application/json` still receives clean JSON `400`/`502`. Untrusted `RelayState` cannot open-redirect.
 - **SAML ACS no longer blocked by CORS.** `POST /auth/saml/acs` is exempt from global CORS origin rejection so a browser SAML HTTP-POST from the IdP works without listing the IdP in `CORS_ALLOWED_ORIGINS` (which would also open `/api/v1/*` to that origin). Other routes still enforce `CORS_ALLOWED_ORIGINS`.
 - **Dashboard SSO snippet env names.** Landing-page SAML example now documents `SAML_CERT_FILE` / `SAML_KEY_FILE` (matching `internal/config`), not the incorrect `SAML_SP_*` names.
@@ -41,6 +43,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Approval queue.** A step the policy marks `approval_required` is stored as `pending_approval`. `GET /api/v1/approvals`, `POST /api/v1/approvals/:id/approve` and `/deny` record the person, the time and the reason. While a session waits, VaultRun snapshots the workspace and pauses the container. `POST /api/v1/sessions/:id/abort` stops running commands and the session. Evidence packs record `session.step_enforce` and the approvals.
 
 ### Security
+- **Hardened file and command policy enforcement.** Paths are URL-decoded once before policy evaluation and disk access (closes percent-encoded bypasses). `production.rego` and `restrictive.rego` block commands by basename after unwrapping wrappers (`env`, `nohup`, `nice`, `stdbuf`, `setsid`, `command`); `restrictive.rego` also blocks container-escape commands. Policy denials write hash-chained audit events (`command.denied`, `file.denied`, `file.rejected`). `workspace.zip` exports and internal workspace symlinks enforce per-file read policy.
 - **Hybrid evidence cannot be downgraded.** `evidence verify` with `--pq-key` refuses a pack that names only Ed25519. Before, someone able to forge Ed25519 could leave the ML-DSA-44 signature off by saying so in the pack. Check packs from before hybrid signing without `--pq-key`.
 - Workspace hashes of a run are also in its signed audit entry, and are left out instead of incomplete above 10,000 files.
 - `POST /api/v1/sessions` accepts `step_enforce: true`, to require steps in one session on a server that does not.

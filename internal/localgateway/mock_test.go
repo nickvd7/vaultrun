@@ -12,18 +12,43 @@ import (
 	vaultrun "github.com/nickvd7/vaultrun/sdk/go"
 )
 
+type mockStep struct {
+	id       string
+	caseID   string
+	activity string
+	args     map[string]any
+	allowed  bool
+	used     bool
+	effect   string
+}
+
 type mockVR struct {
 	mu       sync.Mutex
 	sessions map[string]*vaultrun.Session
 	files    map[string]map[string][]byte // session → path → content
+	steps    map[string]*mockStep         // step id → step
 	runs     int
 	failRun  error
+
+	// requireStep simulates STEP_ENFORCE=true: Run/Upload without step_id fail.
+	requireStep bool
+	// stepsUnsupported simulates an older server without /steps (404).
+	stepsUnsupported bool
+	// declareDenied makes DeclareStep return allowed=false.
+	declareDenied bool
+	// declareApproval makes DeclareStep return approval_required.
+	declareApproval bool
+
+	lastRunTicket    vaultrun.StepTicket
+	lastUploadTicket vaultrun.StepTicket
+	declared         []vaultrun.DeclareStepOptions
 }
 
 func newMockVR() *mockVR {
 	return &mockVR{
 		sessions: make(map[string]*vaultrun.Session),
 		files:    make(map[string]map[string][]byte),
+		steps:    make(map[string]*mockStep),
 	}
 }
 
@@ -74,6 +99,10 @@ func (m *mockVR) Run(_ context.Context, sessionID string, opts vaultrun.RunOptio
 	if _, ok := m.sessions[sessionID]; !ok {
 		return nil, fmt.Errorf("session not found")
 	}
+	m.lastRunTicket = opts.StepTicket
+	if err := m.consumeLocked(opts.StepTicket, "run"); err != nil {
+		return nil, err
+	}
 	m.runs++
 	stdout := fmt.Sprintf("ran %s %s", opts.Command, strings.Join(opts.Args, " "))
 	code := 0
@@ -89,11 +118,16 @@ func (m *mockVR) Run(_ context.Context, sessionID string, opts vaultrun.RunOptio
 	}, nil
 }
 
-func (m *mockVR) UploadFile(_ context.Context, sessionID, remotePath string, content io.Reader) (*vaultrun.File, error) {
+func (m *mockVR) UploadFile(ctx context.Context, sessionID, remotePath string, content io.Reader) (*vaultrun.File, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.sessions[sessionID]; !ok {
 		return nil, fmt.Errorf("session not found")
+	}
+	ticket := vaultrun.StepTicketFromContext(ctx)
+	m.lastUploadTicket = ticket
+	if err := m.consumeLocked(ticket, "file.upload"); err != nil {
+		return nil, err
 	}
 	b, err := io.ReadAll(content)
 	if err != nil {
@@ -101,6 +135,76 @@ func (m *mockVR) UploadFile(_ context.Context, sessionID, remotePath string, con
 	}
 	m.files[sessionID][remotePath] = b
 	return &vaultrun.File{Path: remotePath, SizeBytes: int64(len(b)), SessionID: sessionID}, nil
+}
+
+func (m *mockVR) DeclareStep(_ context.Context, sessionID string, opts vaultrun.DeclareStepOptions) (*vaultrun.DeclareStepResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stepsUnsupported {
+		return nil, vaultrun.ErrStepsUnsupported
+	}
+	if _, ok := m.sessions[sessionID]; !ok {
+		return nil, fmt.Errorf("session not found")
+	}
+	m.declared = append(m.declared, opts)
+	caseID := strings.TrimSpace(opts.CaseID)
+	if caseID == "" {
+		caseID = sessionID
+	}
+	id := fmt.Sprintf("22222222-2222-2222-2222-%012d", len(m.steps)+1)
+	st := &mockStep{
+		id:       id,
+		caseID:   caseID,
+		activity: opts.Activity,
+		args:     opts.Args,
+		allowed:  !m.declareDenied && !m.declareApproval,
+	}
+	m.steps[id] = st
+	res := &vaultrun.DeclareStepResult{
+		Allowed:          st.allowed,
+		ApprovalRequired: m.declareApproval,
+		CaseID:           caseID,
+		Step: &vaultrun.Step{
+			ID:               id,
+			SessionID:        sessionID,
+			CaseID:           caseID,
+			Activity:         opts.Activity,
+			Allowed:          st.allowed,
+			ApprovalRequired: m.declareApproval,
+		},
+	}
+	if m.declareApproval {
+		res.Status = "pending_approval"
+		res.Reason = "waiting for approval"
+		res.Allowed = false
+		res.Step.Allowed = false
+	} else if m.declareDenied {
+		res.Status = "denied"
+		res.Reason = "not allowed by policy"
+	} else {
+		res.Status = "allowed"
+		res.History = []string{opts.Activity}
+	}
+	return res, nil
+}
+
+func (m *mockVR) consumeLocked(ticket vaultrun.StepTicket, effect string) error {
+	if strings.TrimSpace(ticket.StepID) == "" {
+		if m.requireStep {
+			return fmt.Errorf("api error 403: {\"error\":\"step_id is required\"}")
+		}
+		return nil
+	}
+	st, ok := m.steps[ticket.StepID]
+	if !ok {
+		return fmt.Errorf("api error 403: {\"error\":\"step cannot be used: step not found\"}")
+	}
+	if !st.allowed || st.used {
+		return fmt.Errorf("api error 403: {\"error\":\"step cannot be used\"}")
+	}
+	st.used = true
+	st.effect = effect
+	return nil
 }
 
 func (m *mockVR) DownloadFile(_ context.Context, sessionID, remotePath string) (io.ReadCloser, error) {

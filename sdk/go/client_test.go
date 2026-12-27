@@ -3,6 +3,7 @@ package vaultrun_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -624,6 +625,68 @@ func TestAPIKeyHeader(t *testing.T) {
 	_, _ = client.ListSessions(context.Background())
 	if received != "my-secret-key" {
 		t.Errorf("expected X-API-Key=my-secret-key, got %q", received)
+	}
+}
+
+func TestDeclareStepAllowedAndDenied(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/sessions/sess-1/steps", func(w http.ResponseWriter, r *http.Request) {
+		if !checkAPIKey(t, r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		activity, _ := body["activity"].(string)
+		step := map[string]any{
+			"id": "step-1", "session_id": "sess-1", "case_id": "sess-1",
+			"seq": 1, "activity": activity, "allowed": activity != "deny-me",
+			"created_at": time.Now().UTC().Format(time.RFC3339),
+		}
+		if activity == "deny-me" {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"allowed": false, "status": "denied", "reason": "no",
+				"case_id": "sess-1", "step": step, "history": []string{},
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"allowed": true, "status": "allowed", "case_id": "sess-1",
+			"step": step, "history": []string{activity},
+		})
+	})
+	_, client := newServer(t, mux)
+
+	ok, err := client.DeclareStep(context.Background(), "sess-1", vaultrun.DeclareStepOptions{
+		Activity: "vaultrun_run_command",
+		Args:     map[string]any{"command": "python"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok.Allowed || ok.Step == nil || ok.Step.ID != "step-1" {
+		t.Fatalf("unexpected allow result: %+v", ok)
+	}
+
+	denied, err := client.DeclareStep(context.Background(), "sess-1", vaultrun.DeclareStepOptions{Activity: "deny-me"})
+	if err != nil {
+		t.Fatalf("policy denial should not be a transport error: %v", err)
+	}
+	if denied.Allowed || denied.Reason != "no" {
+		t.Fatalf("unexpected deny result: %+v", denied)
+	}
+}
+
+func TestDeclareStepUnsupported(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/sessions/sess-1/steps", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	_, client := newServer(t, mux)
+
+	_, err := client.DeclareStep(context.Background(), "sess-1", vaultrun.DeclareStepOptions{Activity: "x"})
+	if !errors.Is(err, vaultrun.ErrStepsUnsupported) {
+		t.Fatalf("expected ErrStepsUnsupported, got %v", err)
 	}
 }
 

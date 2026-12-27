@@ -16,6 +16,7 @@ type VaultRunClient interface {
 	UploadFile(ctx context.Context, sessionID, remotePath string, content io.Reader) (*vaultrun.File, error)
 	DownloadFile(ctx context.Context, sessionID, remotePath string) (io.ReadCloser, error)
 	ListFiles(ctx context.Context, sessionID string) ([]*vaultrun.File, error)
+	DeclareStep(ctx context.Context, sessionID string, opts vaultrun.DeclareStepOptions) (*vaultrun.DeclareStepResult, error)
 }
 
 // Gateway is the local inference action plane.

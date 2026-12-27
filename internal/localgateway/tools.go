@@ -201,13 +201,17 @@ func (g *Gateway) executeTool(ctx context.Context, sessionID, name, argumentsJSO
 		if timeout > g.cfg.MaxRunTimeoutSeconds {
 			timeout = g.cfg.MaxRunTimeoutSeconds
 		}
+		ticket, err := g.ensureStepTicket(ctx, sessionID, vaultrun.StepTicket{
+			StepID: args.StepID, CaseID: args.CaseID, StepArgs: args.StepArgs,
+		}, toolRunCommand, runStepArgs(args.Command, len(args.Args)))
+		if err != nil {
+			return "", err
+		}
 		run, err := g.vr.Run(ctx, sessionID, vaultrun.RunOptions{
 			Command:        args.Command,
 			Args:           args.Args,
 			TimeoutSeconds: timeout,
-			StepTicket: vaultrun.StepTicket{
-				StepID: args.StepID, CaseID: args.CaseID, StepArgs: args.StepArgs,
-			},
+			StepTicket:     ticket,
 		})
 		if err != nil {
 			return "", err
@@ -229,9 +233,13 @@ func (g *Gateway) executeTool(ctx context.Context, sessionID, name, argumentsJSO
 		if !utf8Safe(args.Content) {
 			return "", fmt.Errorf("file content must be valid UTF-8")
 		}
-		f, err := g.vr.UploadFile(vaultrun.WithStepTicket(ctx, vaultrun.StepTicket{
+		ticket, err := g.ensureStepTicket(ctx, sessionID, vaultrun.StepTicket{
 			StepID: args.StepID, CaseID: args.CaseID, StepArgs: args.StepArgs,
-		}), sessionID, p, bytes.NewReader([]byte(args.Content)))
+		}, toolWriteFile, writeStepArgs(p))
+		if err != nil {
+			return "", err
+		}
+		f, err := g.vr.UploadFile(vaultrun.WithStepTicket(ctx, ticket), sessionID, p, bytes.NewReader([]byte(args.Content)))
 		if err != nil {
 			return "", err
 		}

@@ -7,6 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+---
+
+## [1.0.0] — 2026-12-27
+
+### Upgrade Notes (from v0.6.0 to v1.0.0)
+
+- **Back up Postgres before upgrading.** Migrations through `031` (schema version 31: steps-only sessions, step spend, approvals, run context hashes, regression cases) run automatically at API start.
+- **`STEP_ENFORCE=true` is the production default** in `make prod-env`, the DigitalOcean Compose overlay, and the Helm chart. The process default stays `false` for quickstart. With enforcement on, `vaultrun-local` automatically declares steps when the caller does not supply a `step_id`.
+- **SAML SP certificate env vars** are `SAML_CERT_FILE` / `SAML_KEY_FILE` (not `SAML_SP_*`).
+- **Hybrid post-quantum evidence signing** (`ed25519+ml-dsa-44`) needs Go 1.27 and `EVIDENCE_MLDSA_KEY`. `evidence verify --pq-key` refuses packs that claim only Ed25519 (downgrade protection). Verify pre-hybrid packs without `--pq-key`.
+- **Multi-provider `vaultrun-local`:** set `LOCAL_GATEWAY_UPSTREAM_API_KEY` for cloud upstreams, `LOCAL_GATEWAY_UPSTREAM_PROVIDER` (`auto`/`openai`/`anthropic`/`gemini`) for the wire protocol, and `LOCAL_GATEWAY_DISABLE_TOOLS=true` for chat-only models.
+- Rebuild and restart the API (and dashboard). Python package `vaultrun-sdk` 1.0.0 matches this release. Rebuild Enterprise overlays against this core; tag the private overlay `v1.0.0` if you keep release tags in sync.
+
 ### Fixed
 - **SSO browser error UX.** After a failed OIDC callback or SAML ACS (VaultRun Enterprise), browsers are redirected to `SSO_POST_LOGIN_URL` with a safe `?error=authentication_failed` query instead of raw JSON. The dashboard sign-in screen shows an error banner and strips the query. `Accept: application/json` still receives clean JSON `400`/`502`. Untrusted `RelayState` cannot open-redirect.
 - **SAML ACS no longer blocked by CORS.** `POST /auth/saml/acs` is exempt from global CORS origin rejection so a browser SAML HTTP-POST from the IdP works without listing the IdP in `CORS_ALLOWED_ORIGINS` (which would also open `/api/v1/*` to that origin). Other routes still enforce `CORS_ALLOWED_ORIGINS`.
@@ -14,6 +27,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 - **Local gateway chat-only / small-model UX.** `LOCAL_GATEWAY_DISABLE_TOOLS` omits tool definitions for models that cannot use tools. When tools stay enabled, an upstream HTTP 400 `"does not support tools"` triggers one automatic retry without `tools`/`tool_choice` and sets `X-VaultRun-Tools-Disabled: true`. `vaultrun_run_command` descriptions and whitespace errors give an actionable `command`/`args` split hint so small models can self-correct. See [docs/local-gateway.md](docs/local-gateway.md).
+- **Local gateway auto-declares steps** when the caller omits `step_id`, so tool loops keep working under `STEP_ENFORCE=true`.
 - **Local gateway multi-provider upstreams.** Optional `LOCAL_GATEWAY_UPSTREAM_API_KEY` authenticates cloud upstreams. `LOCAL_GATEWAY_UPSTREAM_PROVIDER` (`auto`/`openai`/`anthropic`/`gemini`) selects the wire protocol; `auto` detects Anthropic and Gemini hosts. OpenAI-compatible path joining keeps prefixes and avoids `/v1/v1`. Native Anthropic Messages and Gemini `generateContent` adapters translate tools and chat both ways. Keys are never logged, put in query strings, or JSON-serialized. See [docs/local-gateway.md](docs/local-gateway.md).
 - **Policy comparison.** `POST /api/v1/policies/compare` and `vaultrun policy compare` evaluate the same scenarios under a baseline and a candidate policy (`use_current`, `mode`, or `rego`). Response includes per-scenario diffs and overall / per-group deltas (`newly_blocked`, `newly_allowed`, …). See [docs/features/policy-compare.md](docs/features/policy-compare.md).
 - **Stable `reason_code` values.** Policy eval, simulate diffs, compare outcomes, step decisions, and approval responses carry additive machine-readable codes (`policy.explicit_allow`, `policy.default_deny`, `approval.rejected`, …) next to human `reason` strings.
@@ -1061,6 +1075,7 @@ and enterprise SSO.
 - OpenAPI spec at `docs/openapi.yaml`
 - Architecture, security, configuration, and secrets documentation in `docs/`
 
+[1.0.0]: https://github.com/nickvd7/vaultrun/releases/tag/v1.0.0
 [0.6.0]: https://github.com/nickvd7/vaultrun/releases/tag/v0.6.0
 [0.5.5]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.5
 [0.5.4]: https://github.com/nickvd7/vaultrun/releases/tag/v0.5.4

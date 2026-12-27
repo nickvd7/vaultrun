@@ -70,6 +70,24 @@ export function ApiKeyGate({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, rejectKey);
   }, [rejectKey]);
 
+  // OIDC callback / SAML ACS failures redirect here with a safe ?error= code
+  // (never IdP details). Show the same banner language for both providers.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("error");
+    if (!code) return;
+    const messages: Record<string, string> = {
+      authentication_failed:
+        "Sign-in failed. Your identity provider rejected the request or the response was invalid. Try again, or contact your administrator.",
+    };
+    setError(messages[code] ?? messages.authentication_failed);
+    params.delete("error");
+    const qs = params.toString();
+    const next = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", next);
+  }, []);
+
   // Load from localStorage on mount (client-only). Without a stored key, ask
   // whether the server offers single sign-on and whether the browser already
   // holds a session (it does right after the IdP redirected back).

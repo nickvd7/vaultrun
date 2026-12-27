@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Fixed
+- **SSO browser error UX.** After a failed OIDC callback or SAML ACS (VaultRun Enterprise), browsers are redirected to `SSO_POST_LOGIN_URL` with a safe `?error=authentication_failed` query instead of raw JSON. The dashboard sign-in screen shows an error banner and strips the query. `Accept: application/json` still receives clean JSON `400`/`502`. Untrusted `RelayState` cannot open-redirect.
 - **SAML ACS no longer blocked by CORS.** `POST /auth/saml/acs` is exempt from global CORS origin rejection so a browser SAML HTTP-POST from the IdP works without listing the IdP in `CORS_ALLOWED_ORIGINS` (which would also open `/api/v1/*` to that origin). Other routes still enforce `CORS_ALLOWED_ORIGINS`.
 - **Dashboard SSO snippet env names.** Landing-page SAML example now documents `SAML_CERT_FILE` / `SAML_KEY_FILE` (matching `internal/config`), not the incorrect `SAML_SP_*` names.
 

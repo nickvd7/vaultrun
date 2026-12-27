@@ -1,6 +1,6 @@
 # VaultRun Roadmap
 
-Status as of **v0.6.0** (2026-12-23).
+Status as of **v1.0.0** (2026-12-27).
 
 ## Shipped
 

@@ -34,6 +34,19 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Binaries embed internal/version/VERSION (not -X main.version). Refuse a
+      # tag that does not match the release files checked by check-versions.sh.
+      - name: Verify tag matches embedded VERSION
+        run: |
+          TAG="${{ github.ref_name }}"
+          VERSION="${TAG#v}"
+          WANT=$(tr -d '[:space:]' < internal/version/VERSION)
+          ./scripts/check-versions.sh
+          if [ "$WANT" != "$VERSION" ]; then
+            echo "Tag $TAG does not match internal/version/VERSION ($WANT)." >&2
+            exit 1
+          fi
+
       - name: Build vaultrun-mcp
         env:
           GOOS: ${{ matrix.os }}
@@ -42,7 +55,7 @@ jobs:
         run: |
           EXT=""
           [ "${{ matrix.os }}" = "windows" ] && EXT=".exe"
-          go build -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
+          go build -ldflags="-s -w -X github.com/nickvd7/vaultrun/internal/version.Commit=${{ github.sha }}" \
             -o "dist/vaultrun-mcp-${{ matrix.os }}-${{ matrix.arch }}${EXT}" \
             ./sdk/mcp/
 
@@ -53,19 +66,21 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: "0"
         run: |
-          go build -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
+          go build -ldflags="-s -w -X github.com/nickvd7/vaultrun/internal/version.Commit=${{ github.sha }}" \
             -o "dist/ci-runner-${{ matrix.os }}-${{ matrix.arch }}" \
             ./cmd/ci-runner/
 
-      - name: Build vaultrun API + CLI
+      - name: Build vaultrun API + CLI + local gateway
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
         env:
           GOOS: linux
           GOARCH: amd64
           CGO_ENABLED: "0"
         run: |
-          go build -ldflags="-s -w" -o dist/vaultrun-api ./cmd/api/
-          go build -ldflags="-s -w" -o dist/vaultrun ./cmd/cli/
+          LDFLAGS="-s -w -X github.com/nickvd7/vaultrun/internal/version.Commit=${{ github.sha }}"
+          go build -ldflags="$LDFLAGS" -o dist/vaultrun-api ./cmd/api/
+          go build -ldflags="$LDFLAGS" -o dist/vaultrun ./cmd/cli/
+          go build -ldflags="$LDFLAGS" -o dist/vaultrun-local ./cmd/local/
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -100,6 +115,10 @@ jobs:
           TAG="${{ github.ref_name }}"
           VERSION="${TAG#v}"
           NOTES=$(awk "/^## \[${VERSION}\]/{found=1; next} found && /^## \[/{exit} found{print}" CHANGELOG.md)
+          if [ -z "$NOTES" ]; then
+            echo "No CHANGELOG.md section for [$VERSION]." >&2
+            exit 1
+          fi
           {
             echo "notes<<EOF"
             echo "$NOTES"

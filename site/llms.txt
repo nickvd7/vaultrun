@@ -13,7 +13,7 @@ VaultRun lets AI agents safely execute code, query databases, call cloud APIs, a
 - [Verify controls](https://vaultrun.dev/verify.html): Frozen public record of the evaluator self-check
 - [GitHub repository](https://github.com/nickvd7/vaultrun): Source, issues, releases
 - [README](https://github.com/nickvd7/vaultrun/blob/main/README.md): Install, architecture, components
-- [Changelog](https://github.com/nickvd7/vaultrun/blob/main/CHANGELOG.md): Release history (latest: v0.6.0)
+- [Changelog](https://github.com/nickvd7/vaultrun/blob/main/CHANGELOG.md): Release history (latest: v1.0.0)
 - [Python SDK on PyPI](https://pypi.org/project/vaultrun-sdk/): `pip install vaultrun-sdk`
 
 ## Docs

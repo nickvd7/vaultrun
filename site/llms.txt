@@ -1,6 +1,6 @@
 # VaultRun
 
-> Self-hosted secure runtime for AI agents. Isolated Docker sandboxes, 72-tool MCP server (stdio + HTTP), HMAC-signed audit trail. Verify checkpoints + sealed evidence. Local-first: workflows stay assets on your infra. No SaaS, no telemetry.
+> Self-hosted secure runtime for AI agents. Isolated Docker sandboxes, 75-tool MCP server (stdio + HTTP), HMAC-signed audit trail. Verify checkpoints + sealed evidence. Local-first: workflows stay assets on your infra. No SaaS, no telemetry.
 
 VaultRun lets AI agents safely execute code, query databases, call cloud APIs, and manage files inside isolated Docker containers on your own infrastructure. Successful tool sequences can be saved as missions (verify checkpoints + sealed evidence export, sandbox memory, swarm graph, cost attribution on replay). Apache 2.0 open core, including signed and timestamped evidence packs. VaultRun Team adds a compliance report built from those packs; VaultRun Enterprise adds SSO (OIDC + SAML) and support.
 
@@ -43,10 +43,10 @@ VaultRun lets AI agents safely execute code, query databases, call cloud APIs, a
 ## Quick facts for agents
 
 - License: Apache-2.0 (core); Team (compliance report) and Enterprise (SSO, support) commercial
-- Language: Go 1.25+ (API/CLI/MCP); Next.js dashboard; Python + Go SDKs
+- Language: Go 1.27+ (API/CLI/MCP); Next.js dashboard; Python + Go SDKs
 - Sandbox: One Docker container per session; network off by default; non-root; capabilities dropped
 - Auth: API keys (`vr_…`); optional OIDC/SAML via VaultRun Enterprise
-- MCP: official Go SDK; 74 core tools (+6 Flowd when MCP_FLOWD_ENABLED); stdio or HTTP; Tasks (`async` / `tasks/get|update|cancel`, optional Redis); Apps; optional OAuth PRM
+- MCP: official Go SDK; 75 tools (+6 Flowd when MCP_FLOWD_ENABLED); stdio or HTTP; Tasks (`async` / `tasks/get|update|cancel`, optional Redis); Apps; optional OAuth PRM
 - Workflows: missions, verify checkpoints + controls + sealed evidence, agent memory (`.vaultrun/memory/`), swarm graph, mission cost attribution — all self-hosted
 - Install: `git clone https://github.com/nickvd7/vaultrun && cp .env.example .env && make up && make bootstrap-key`
 - Preflight: `vaultrun doctor` (read-only config/API/TLS/Docker checks; never prints secrets)

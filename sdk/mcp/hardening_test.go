@@ -12,7 +12,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// sanitizePath
+// sanitizePath / normalizeWorkspacePath
 // ---------------------------------------------------------------------------
 
 func TestSanitizePath(t *testing.T) {
@@ -49,6 +49,49 @@ func TestSanitizePath(t *testing.T) {
 	for _, tc := range bad {
 		if err := sanitizePath(tc.path); err == nil {
 			t.Errorf("sanitizePath should reject %s (%q)", tc.desc, tc.path)
+		}
+	}
+}
+
+func TestNormalizeWorkspacePath(t *testing.T) {
+	good := []struct {
+		in   string
+		want string
+	}{
+		{"demo.py", "demo.py"},
+		{"dir/x.py", "dir/x.py"},
+		{"/demo.py", "/demo.py"},
+		{"/data/input.csv", "/data/input.csv"},
+		{"/workspace/demo.py", "/demo.py"},
+		{"/workspace/dir/x.py", "/dir/x.py"},
+		{"/workspacefoo/x", "/workspacefoo/x"}, // not the sandbox prefix
+		{"workspace/demo.py", "workspace/demo.py"},
+	}
+	for _, tc := range good {
+		got, err := normalizeWorkspacePath(tc.in)
+		if err != nil {
+			t.Errorf("normalizeWorkspacePath(%q): unexpected error: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("normalizeWorkspacePath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	bad := []struct {
+		path string
+		desc string
+	}{
+		{"", "empty"},
+		{"/workspace", "workspace root only"},
+		{"/workspace/", "workspace root with slash"},
+		{"../../etc/passwd", "traversal"},
+		{"/workspace/../../../etc/shadow", "prefixed traversal"},
+		{"/workspace/sub/../../secrets", "embedded traversal"},
+	}
+	for _, tc := range bad {
+		if _, err := normalizeWorkspacePath(tc.path); err == nil {
+			t.Errorf("normalizeWorkspacePath should reject %s (%q)", tc.desc, tc.path)
 		}
 	}
 }

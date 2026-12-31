@@ -182,6 +182,123 @@ func TestIntegrationCreateArtifactSendsNameAndPath(t *testing.T) {
 	}
 }
 
+// TestIntegrationUploadFileStripsWorkspacePrefix: /workspace/demo.py is sent to
+// the API as /demo.py so the file lands at container /workspace/demo.py.
+func TestIntegrationUploadFileStripsWorkspacePrefix(t *testing.T) {
+	var gotPath string
+	srv, ts := newMockServer(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/files") {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Fatalf("ParseMultipartForm: %v", err)
+		}
+		gotPath = r.FormValue("path")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"path": "/demo.py", "size_bytes": 12, "content_type": "text/x-python",
+		})
+	})
+	defer ts.Close()
+
+	res, err := srv.callTool(context.Background(), "upload_file",
+		argsJSON(map[string]string{
+			"session_id": "s1",
+			"path":       "/workspace/demo.py",
+			"content":    "print('hi')\n",
+		}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotPath != "/demo.py" {
+		t.Errorf("API path = %q, want /demo.py (workspace prefix stripped)", gotPath)
+	}
+	if !strings.Contains(res.Content[0].Text, "/demo.py") {
+		t.Errorf("expected normalized path in result, got: %s", res.Content[0].Text)
+	}
+}
+
+// TestIntegrationUploadFileKeepsRelativePath: plain relative paths are unchanged.
+func TestIntegrationUploadFileKeepsRelativePath(t *testing.T) {
+	var gotPath string
+	srv, ts := newMockServer(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseMultipartForm(1 << 20)
+		gotPath = r.FormValue("path")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"path": "/demo.py", "size_bytes": 1, "content_type": "text/plain",
+		})
+	})
+	defer ts.Close()
+
+	_, err := srv.callTool(context.Background(), "upload_file",
+		argsJSON(map[string]string{"session_id": "s1", "path": "demo.py", "content": "x"}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotPath != "demo.py" {
+		t.Errorf("API path = %q, want demo.py unchanged", gotPath)
+	}
+}
+
+// TestIntegrationReadDeleteArtifactNormalizeWorkspacePrefix: read/delete/artifact
+// strip /workspace the same way as upload_file.
+func TestIntegrationReadDeleteArtifactNormalizeWorkspacePrefix(t *testing.T) {
+	t.Run("read_file", func(t *testing.T) {
+		var gotURL string
+		srv, ts := newMockServer(func(w http.ResponseWriter, r *http.Request) {
+			gotURL = r.URL.Path
+			_, _ = w.Write([]byte("ok"))
+		})
+		defer ts.Close()
+		_, err := srv.callTool(context.Background(), "read_file",
+			argsJSON(map[string]string{"session_id": "s1", "path": "/workspace/out.txt"}))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.HasSuffix(gotURL, "/files/out.txt") {
+			t.Errorf("download URL = %q, want .../files/out.txt", gotURL)
+		}
+	})
+
+	t.Run("delete_file", func(t *testing.T) {
+		var gotURL string
+		srv, ts := newMockServer(func(w http.ResponseWriter, r *http.Request) {
+			gotURL = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		})
+		defer ts.Close()
+		_, err := srv.callTool(context.Background(), "delete_file",
+			argsJSON(map[string]string{"session_id": "s1", "path": "/workspace/out.txt"}))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.HasSuffix(gotURL, "/files/out.txt") {
+			t.Errorf("delete URL = %q, want .../files/out.txt", gotURL)
+		}
+	})
+
+	t.Run("create_artifact", func(t *testing.T) {
+		var gotPath string
+		srv, ts := newMockServer(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			var req map[string]string
+			_ = json.Unmarshal(body, &req)
+			gotPath = req["path"]
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "a1", "name": "out", "size_bytes": 1, "content_type": "text/plain", "created_at": time.Now(),
+			})
+		})
+		defer ts.Close()
+		_, err := srv.callTool(context.Background(), "create_artifact",
+			argsJSON(map[string]string{"session_id": "s1", "file_path": "/workspace/out.csv"}))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotPath != "/out.csv" {
+			t.Errorf("artifact path = %q, want /out.csv", gotPath)
+		}
+	})
+}
+
 // TestIntegrationListAuditLogs: audit entries are formatted with actor/action.
 func TestIntegrationListAuditLogs(t *testing.T) {
 	srv, ts := newMockServer(func(w http.ResponseWriter, r *http.Request) {

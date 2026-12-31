@@ -444,6 +444,23 @@ MCP_MONGO_DB=myapp
 }
 ```
 
+### Workspace file paths
+
+Sandbox file tools (`upload_file`, `read_file`, `delete_file`, `create_artifact`,
+and `file_exists` on verify tools) take paths **relative to the session workspace**,
+which is mounted at `/workspace` inside the container (the default `run_command`
+working directory).
+
+| Client path | Stored / API path | Container path |
+|---|---|---|
+| `script.py` or `/script.py` | `/script.py` | `/workspace/script.py` |
+| `/workspace/script.py` | `/script.py` (prefix stripped by MCP) | `/workspace/script.py` |
+
+A leading `/workspace/` prefix is normalized in the MCP layer so agents that pass
+absolute container paths get the intuitive location. Relative paths keep working
+unchanged. Path traversal (`..`) is still rejected. The REST file API does **not**
+strip `/workspace` — only MCP does — so direct API clients keep existing semantics.
+
 ### upload_file
 
 ```json
@@ -459,6 +476,10 @@ MCP_MONGO_DB=myapp
   }
 }
 ```
+
+`path: "/workspace/script.py"` is equivalent: the MCP server strips the sandbox
+prefix before calling the API, so the file still lands at `/workspace/script.py`
+in the container.
 
 ### run_github_repo
 

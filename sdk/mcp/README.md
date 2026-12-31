@@ -131,10 +131,10 @@ Core: **75 tools**. With `MCP_FLOWD_ENABLED=true`: **81 tools**.
 | `get_session` | `session_id` | Get session details, including `allowed_hosts`. |
 | `delete_session` | `session_id` | Delete session, container, and workspace. |
 | `run_command` | `session_id`, `command` | Execute a command inside the sandbox. Optional `step_id` when `STEP_ENFORCE` is on. |
-| `upload_file` | `session_id`, `path`, `content` | Write a file into the sandbox workspace. Optional `step_id` when `STEP_ENFORCE` is on. |
-| `read_file` | `session_id`, `path` | Read a file from the sandbox workspace. |
+| `upload_file` | `session_id`, `path`, `content` | Write a file into the sandbox workspace (`/workspace`). Paths are workspace-relative; a leading `/workspace/` prefix is normalized. Optional `step_id` when `STEP_ENFORCE` is on. |
+| `read_file` | `session_id`, `path` | Read a file from the sandbox workspace (same path rules as `upload_file`). |
 | `list_files` | `session_id` | List files in the sandbox workspace. Symlinks are marked. |
-| `delete_file` | `session_id`, `path` | Delete a file from the sandbox workspace. |
+| `delete_file` | `session_id`, `path` | Delete a file from the sandbox workspace (same path rules as `upload_file`). |
 | `get_run` | `run_id` | Get run details (stdout, stderr, exit code, duration). |
 | `list_runs` | `session_id` | List all command runs for a session. |
 | `get_session_stats` | `session_id` | Get CPU and memory usage for a session. |
@@ -158,7 +158,7 @@ Core: **75 tools**. With `MCP_FLOWD_ENABLED=true`: **81 tools**.
 
 | Tool | Required params | Description |
 |---|---|---|
-| `create_artifact` | `session_id`, `file_path`, `name` | Publish a file as a shared artifact (S3 or local). |
+| `create_artifact` | `session_id`, `file_path`, `name` | Publish a workspace file as a shared artifact (S3 or local). `file_path` uses the same workspace-relative rules as `upload_file`. |
 | `list_artifacts` | — | List all shared artifacts. |
 | `list_audit_logs` | — | Browse the HMAC-signed audit log. Supports `session_id`, `actor`, `action`, `limit`. |
 

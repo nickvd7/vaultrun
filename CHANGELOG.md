@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **MCP workspace paths.** File tools (`upload_file`, `read_file`, `delete_file`, `create_artifact`) and verify `file_exists` accept a leading `/workspace/` prefix and strip it before calling the API, so agents that pass absolute container paths land at `/workspace/<file>` instead of `/workspace/workspace/<file>`. Relative paths are unchanged; traversal checks still apply. REST API semantics are unchanged — only the MCP layer normalizes. See [docs/mcp.md](docs/mcp.md).
+
 ---
 
 ## [1.0.0] — 2026-12-27

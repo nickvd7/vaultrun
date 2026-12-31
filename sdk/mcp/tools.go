@@ -139,16 +139,18 @@ func toolDefinitions() []mcpTool {
 		},
 		{
 			Name: "upload_file",
-			Description: "Upload a file to the session workspace. " +
-				"The file is immediately available at the given path inside the container. " +
+			Description: "Upload a file to the session workspace (mounted at /workspace in the container). " +
+				"Paths are relative to that workspace root — e.g. demo.py lands at /workspace/demo.py. " +
+				"A leading /workspace/ prefix is accepted and normalized. " +
 				"Use this to upload scripts, data files, or configuration before running commands.",
 			InputSchema: inputSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
 					"session_id": {Type: "string", Description: "The session ID."},
 					"path": {
-						Type:        "string",
-						Description: "Destination path inside the workspace (e.g. '/script.py', '/data/input.csv').",
+						Type: "string",
+						Description: "Destination path relative to the sandbox workspace (/workspace). " +
+							"Examples: 'demo.py', '/data/input.csv', or '/workspace/demo.py' (prefix stripped).",
 					},
 					"content":        {Type: "string", Description: "File content as a UTF-8 string."},
 					"step_id":        {Type: "string", Description: "Allowed unused step to spend on this upload. Required when STEP_ENFORCE is on."},
@@ -160,15 +162,17 @@ func toolDefinitions() []mcpTool {
 		},
 		{
 			Name: "read_file",
-			Description: "Read the content of a file from the session workspace. " +
+			Description: "Read the content of a file from the session workspace (mounted at /workspace). " +
+				"Paths are workspace-relative; a leading /workspace/ prefix is accepted and normalized. " +
 				"Use this to retrieve output files created by commands.",
 			InputSchema: inputSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
 					"session_id": {Type: "string", Description: "The session ID."},
 					"path": {
-						Type:        "string",
-						Description: "Path of the file to read (e.g. '/output.txt').",
+						Type: "string",
+						Description: "Path relative to the sandbox workspace (/workspace). " +
+							"Examples: 'output.txt', '/output.txt', or '/workspace/output.txt'.",
 					},
 				},
 				Required: []string{"session_id", "path"},
@@ -186,13 +190,18 @@ func toolDefinitions() []mcpTool {
 			},
 		},
 		{
-			Name:        "delete_file",
-			Description: "Delete a file from the session workspace.",
+			Name: "delete_file",
+			Description: "Delete a file from the session workspace (mounted at /workspace). " +
+				"Paths are workspace-relative; a leading /workspace/ prefix is accepted and normalized.",
 			InputSchema: inputSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
-					"session_id":     {Type: "string", Description: "The session ID."},
-					"path":           {Type: "string", Description: "Path of the file to delete (e.g. '/output.txt')."},
+					"session_id": {Type: "string", Description: "The session ID."},
+					"path": {
+						Type: "string",
+						Description: "Path relative to the sandbox workspace (/workspace). " +
+							"Examples: 'output.txt', '/output.txt', or '/workspace/output.txt'.",
+					},
 					"step_id":        {Type: "string", Description: "Allowed unused step to spend on this delete. Required when STEP_ENFORCE is on."},
 					"case_id":        {Type: "string", Description: "Case id that must match the step."},
 					"step_args_json": {Type: "string", Description: "JSON object that must match the step args."},
@@ -249,13 +258,18 @@ func toolDefinitions() []mcpTool {
 		{
 			Name: "create_artifact",
 			Description: "Promote a file from the session workspace to the shared artifact registry. " +
-				"Artifacts are accessible across sessions and can be downloaded independently.",
+				"Artifacts are accessible across sessions and can be downloaded independently. " +
+				"file_path is workspace-relative; a leading /workspace/ prefix is accepted and normalized.",
 			InputSchema: inputSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
 					"session_id": {Type: "string", Description: "The session ID containing the source file."},
-					"file_path":  {Type: "string", Description: "Workspace path of the file to promote (e.g. '/output.csv')."},
-					"name":       {Type: "string", Description: "Optional name for the artifact. Defaults to the filename."},
+					"file_path": {
+						Type: "string",
+						Description: "Path relative to the sandbox workspace (/workspace). " +
+							"Examples: 'output.csv', '/output.csv', or '/workspace/output.csv'.",
+					},
+					"name": {Type: "string", Description: "Optional name for the artifact. Defaults to the filename."},
 				},
 				Required: []string{"session_id", "file_path"},
 			},
@@ -1131,12 +1145,12 @@ func (s *server) toolRunCommand(ctx context.Context, args map[string]string) (mc
 
 func (s *server) toolUploadFile(ctx context.Context, args map[string]string) (mcpToolResult, error) {
 	sessionID := args["session_id"]
-	path := args["path"]
 	content := args["content"]
 	if sessionID == "" {
 		return mcpToolResult{}, fmt.Errorf("session_id is required")
 	}
-	if err := sanitizePath(path); err != nil {
+	path, err := normalizeWorkspacePath(args["path"])
+	if err != nil {
 		return mcpToolResult{}, err
 	}
 
@@ -1153,11 +1167,11 @@ func (s *server) toolUploadFile(ctx context.Context, args map[string]string) (mc
 
 func (s *server) toolReadFile(ctx context.Context, args map[string]string) (mcpToolResult, error) {
 	sessionID := args["session_id"]
-	path := args["path"]
 	if sessionID == "" {
 		return mcpToolResult{}, fmt.Errorf("session_id is required")
 	}
-	if err := sanitizePath(path); err != nil {
+	path, err := normalizeWorkspacePath(args["path"])
+	if err != nil {
 		return mcpToolResult{}, err
 	}
 	content, err := s.client.DownloadFile(ctx, sessionID, path)
@@ -1193,11 +1207,11 @@ func (s *server) toolListFiles(ctx context.Context, args map[string]string) (mcp
 
 func (s *server) toolDeleteFile(ctx context.Context, args map[string]string) (mcpToolResult, error) {
 	sessionID := args["session_id"]
-	path := args["path"]
 	if sessionID == "" {
 		return mcpToolResult{}, fmt.Errorf("session_id is required")
 	}
-	if err := sanitizePath(path); err != nil {
+	path, err := normalizeWorkspacePath(args["path"])
+	if err != nil {
 		return mcpToolResult{}, err
 	}
 	ticket, err := ticketFromArgs(args)
@@ -1306,12 +1320,12 @@ func (s *server) toolListSnapshots(ctx context.Context, args map[string]string) 
 
 func (s *server) toolCreateArtifact(ctx context.Context, args map[string]string) (mcpToolResult, error) {
 	sessionID := args["session_id"]
-	filePath := args["file_path"]
 	name := args["name"]
 	if sessionID == "" {
 		return mcpToolResult{}, fmt.Errorf("session_id is required")
 	}
-	if err := sanitizePath(filePath); err != nil {
+	filePath, err := normalizeWorkspacePath(args["file_path"])
+	if err != nil {
 		return mcpToolResult{}, err
 	}
 	art, err := s.client.CreateArtifact(ctx, sessionID, filePath, name)
@@ -1763,4 +1777,31 @@ func sanitizePath(p string) error {
 		}
 	}
 	return nil
+}
+
+const sandboxWorkspacePrefix = "/workspace"
+
+// normalizeWorkspacePath sanitizes a path and strips a leading sandbox
+// workspace prefix so MCP file tools match container semantics.
+//
+// The VaultRun file API treats paths as workspace-relative: "demo.py" and
+// "/demo.py" become container /workspace/demo.py. Agents often pass the
+// absolute container path "/workspace/demo.py"; without stripping, the API
+// stores session/workspace/demo.py → container /workspace/workspace/demo.py.
+// That breaks the natural upload → run_command(cwd=/workspace) loop.
+//
+// REST API semantics are intentionally unchanged (see policyFilePath): only
+// the MCP layer normalizes so LLM clients get intuitive behavior.
+func normalizeWorkspacePath(p string) (string, error) {
+	if err := sanitizePath(p); err != nil {
+		return "", err
+	}
+	switch {
+	case p == sandboxWorkspacePrefix, p == sandboxWorkspacePrefix+"/":
+		return "", fmt.Errorf("path must name a file or directory below the workspace root")
+	case strings.HasPrefix(p, sandboxWorkspacePrefix+"/"):
+		return p[len(sandboxWorkspacePrefix):], nil // keeps leading "/"
+	default:
+		return p, nil
+	}
 }

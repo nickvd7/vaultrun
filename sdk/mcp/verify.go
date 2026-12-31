@@ -36,8 +36,9 @@ func verifyToolDefinitions() []mcpTool {
 						Description: "Require this substring in stdout.",
 					},
 					"file_exists": {
-						Type:        "string",
-						Description: "Require this workspace path to exist (needs session_id or run_id).",
+						Type: "string",
+						Description: "Require this workspace-relative path to exist (needs session_id or run_id). " +
+							"A leading /workspace/ prefix is accepted and normalized.",
 					},
 					"exit_code": {
 						Type:        "string",
@@ -99,8 +100,9 @@ func verifyToolDefinitions() []mcpTool {
 						Description: "Require this substring in stdout.",
 					},
 					"file_exists": {
-						Type:        "string",
-						Description: "Require this workspace path to exist.",
+						Type: "string",
+						Description: "Require this workspace-relative path to exist. " +
+							"A leading /workspace/ prefix is accepted and normalized.",
 					},
 					"exit_code": {
 						Type:        "string",
@@ -147,7 +149,11 @@ func (s *server) toolVerifyCheckpoint(ctx context.Context, args map[string]strin
 		spec["stdout_contains"] = v
 	}
 	if v := args["file_exists"]; v != "" {
-		spec["file_exists"] = v
+		norm, err := normalizeWorkspacePath(v)
+		if err != nil {
+			return mcpToolResult{}, fmt.Errorf("file_exists: %w", err)
+		}
+		spec["file_exists"] = norm
 	}
 	if len(spec) == 0 {
 		return mcpToolResult{}, fmt.Errorf("provide at least one of exit_code_zero, stdout_contains, file_exists")
@@ -256,7 +262,11 @@ func (s *server) toolVerifyEvidence(ctx context.Context, args map[string]string)
 			spec["stdout_contains"] = v
 		}
 		if v := args["file_exists"]; v != "" {
-			spec["file_exists"] = v
+			norm, err := normalizeWorkspacePath(v)
+			if err != nil {
+				return mcpToolResult{}, fmt.Errorf("file_exists: %w", err)
+			}
+			spec["file_exists"] = norm
 		}
 		if len(spec) > 0 {
 			body["spec"] = spec

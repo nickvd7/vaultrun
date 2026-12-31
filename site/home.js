@@ -237,6 +237,7 @@ rows: 48,211   revenue: €1.92M   top region: NL
   );
 
   // ---------- MCP categories (total computed so it can't drift) ----------
+  // Counts match len(toolDefinitions()) in sdk/mcp: 75 default, +6 Flowd.
   const cats = [
     {
       n: "sandbox",
@@ -249,7 +250,24 @@ rows: 48,211   revenue: €1.92M   top region: NL
         "get_session_logs",
         "…",
       ],
-      c: 13,
+      c: 14,
+    },
+    {
+      n: "ops",
+      tools: [
+        "list_images",
+        "pull_image",
+        "create_snapshot",
+        "create_artifact",
+        "list_audit_logs",
+        "…",
+      ],
+      c: 7,
+    },
+    {
+      n: "github",
+      tools: ["run_github_repo", "github_post_comment"],
+      c: 2,
     },
     {
       n: "verify",
@@ -259,6 +277,32 @@ rows: 48,211   revenue: €1.92M   top region: NL
         "verify_evidence",
       ],
       c: 3,
+    },
+    {
+      n: "steps",
+      tools: ["declare_step", "http_fetch", "list_steps"],
+      c: 3,
+    },
+    {
+      n: "tasks",
+      tools: ["get_task", "update_task", "cancel_task"],
+      c: 3,
+    },
+    {
+      n: "memory",
+      tools: ["memory_set", "memory_get", "memory_list", "memory_delete"],
+      c: 4,
+    },
+    {
+      n: "browser",
+      tools: [
+        "browser_navigate",
+        "browser_screenshot",
+        "browser_click",
+        "browser_fill",
+        "…",
+      ],
+      c: 8,
     },
     {
       n: "databases",
@@ -290,23 +334,6 @@ rows: 48,211   revenue: €1.92M   top region: NL
       tools: ["fs_read_file", "fs_write_file", "fs_list_dir", "fs_delete_file"],
       c: 4,
       opt: true,
-    },
-    {
-      n: "github",
-      tools: ["run_github_repo", "github_post_comment"],
-      c: 2,
-    },
-    {
-      n: "ops",
-      tools: [
-        "list_images",
-        "pull_image",
-        "create_snapshot",
-        "create_artifact",
-        "list_audit_logs",
-        "…",
-      ],
-      c: 7,
     },
     {
       n: "flowd",
@@ -341,8 +368,11 @@ rows: 48,211   revenue: €1.92M   top region: NL
     });
   }
   if (toolTotal) {
-    // Core always-on count for headline; opt-in groups listed separately
-    toolTotal.textContent = "72";
+    // Default catalog (Flowd is opt-in and listed separately)
+    const total = cats
+      .filter((c) => c.n !== "flowd")
+      .reduce((sum, c) => sum + c.c, 0);
+    toolTotal.textContent = String(total);
   }
 
   // ---------- contact form (FormSubmit + progressive fields) ----------

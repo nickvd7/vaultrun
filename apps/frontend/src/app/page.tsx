@@ -1,7 +1,15 @@
 import Link from "next/link";
 import { APP_VERSION } from "@/lib/version";
+import { VaultRunLogo } from "@/components/VaultRunLogo";
 import {
-  Shield,
+  AWS_SERVICES,
+  DATABASE_BACKENDS,
+  MCP_TOOLS,
+  MCP_TOOLS_WITH_FLOWD,
+  MCP_TOOL_GROUPS,
+  MCP_TRANSPORTS,
+} from "@/lib/productStats";
+import {
   Terminal,
   Globe,
   Lock,
@@ -17,6 +25,7 @@ import {
   ChevronRight,
   KeyRound,
   Users,
+  Shield,
 } from "lucide-react";
 
 const features = [
@@ -32,8 +41,8 @@ const features = [
   },
   {
     icon: Globe,
-    title: "MCP-Native (53 tools)",
-    desc: "Built-in Model Context Protocol server exposes 53 tools over stdio or HTTP — works with Claude, OpenAI, OpenRouter, and any MCP client.",
+    title: `MCP-Native (${MCP_TOOLS} tools)`,
+    desc: `Built-in Model Context Protocol server exposes ${MCP_TOOLS} tools over stdio or HTTP (+${MCP_TOOLS_WITH_FLOWD - MCP_TOOLS} Flowd when enabled) — works with Claude, OpenAI, OpenRouter, and any MCP client.`,
   },
   {
     icon: KeyRound,
@@ -82,33 +91,6 @@ const features = [
   },
 ];
 
-const toolGroups = [
-  {
-    label: "Sandbox",
-    tools: ["create_session", "run_command", "upload_file", "read_file", "list_files", "delete_file", "get_run", "+more"],
-  },
-  {
-    label: "Snapshots & Artifacts",
-    tools: ["create_snapshot", "list_snapshots", "create_artifact", "list_artifacts", "list_audit_logs"],
-  },
-  {
-    label: "Docker & GitHub",
-    tools: ["list_images", "pull_image", "run_github_repo", "github_post_comment"],
-  },
-  {
-    label: "Filesystem",
-    tools: ["fs_read_file", "fs_write_file", "fs_list_dir", "fs_delete_file"],
-  },
-  {
-    label: "AWS",
-    tools: ["s3_put_object", "ssm_get_parameter", "sm_get_secret", "lambda_invoke", "+more"],
-  },
-  {
-    label: "Databases",
-    tools: ["sqlite_query", "pg_query", "mongo_find", "mongo_generate_mongoose", "+more"],
-  },
-];
-
 const mcpConfig = `{
   "mcpServers": {
     "vaultrun": {
@@ -152,30 +134,35 @@ VAULTRUN_API_KEY=vr_... \\
 SLACK_WEBHOOK_URL=https://hooks.slack.com/... \\
 ./ci-runner`;
 
+const panel = "bg-[#0a0a0a] border border-[#1f1f1f] rounded-xl";
+const panelSoft = "bg-[#0d0d0d] border border-[#333] rounded-xl";
+const btnPrimary =
+  "inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-[4px] bg-[#f2f2f2] text-black text-sm font-medium hover:bg-black hover:text-[#f2f2f2] border border-[#f2f2f2] transition-colors";
+const btnGhost =
+  "inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-[4px] border border-[#333] text-[#f2f2f2] text-sm font-medium hover:border-[#f2f2f2] transition-colors";
+
 export default function LandingPage() {
   return (
-    <div className="min-h-screen bg-[#0a0a0f] text-slate-200 flex flex-col">
+    <div className="min-h-screen bg-black text-[#f2f2f2] font-mono flex flex-col">
       {/* Nav */}
-      <header className="border-b border-slate-800/60 sticky top-0 z-10 bg-[#0a0a0f]/90 backdrop-blur">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-indigo-400" />
-            <span className="font-semibold text-slate-100 tracking-tight">VaultRun</span>
-            <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-indigo-900/40 border border-indigo-700/30 text-indigo-300 font-mono">v{APP_VERSION}</span>
+      <header className="border-b border-[#1f1f1f] sticky top-0 z-10 bg-black/90 backdrop-blur">
+        <div className="max-w-[1120px] mx-auto px-4 sm:px-7 h-[60px] flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <VaultRunLogo size="sm" />
+            <span className="text-xs px-2 py-0.5 rounded border border-[#333] text-[#a3a3a3]">
+              v{APP_VERSION}
+            </span>
           </div>
           <div className="flex items-center gap-3">
             <a
               href="https://github.com/nickvd7/vaultrun"
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-slate-200 text-sm transition-colors"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#333] text-[#a3a3a3] hover:text-[#f2f2f2] hover:border-[#f2f2f2] text-sm transition-colors"
             >
               GitHub
             </a>
-            <Link
-              href="/dashboard"
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
-            >
+            <Link href="/dashboard" className={btnPrimary}>
               Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -183,96 +170,116 @@ export default function LandingPage() {
       </header>
 
       {/* Hero */}
-      <section className="max-w-6xl mx-auto px-6 pt-24 pb-16 text-center">
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-900/30 border border-indigo-700/40 text-indigo-300 text-xs font-medium mb-8">
-          <Terminal className="w-3.5 h-3.5" />
-          Self-hosted · Open source · No SaaS
-        </div>
-        <h1 className="text-5xl font-bold tracking-tight text-slate-100 mb-6 leading-tight">
-          Secure sandbox runtime
-          <br />
-          <span className="text-indigo-400">for AI agents</span>
-        </h1>
-        <p className="text-xl text-slate-300 max-w-2xl mx-auto mb-10 leading-relaxed">
-          VaultRun gives your AI agents isolated Docker containers to execute code,
-          query databases, call cloud APIs, and manage files — safely, on your own infrastructure.
-        </p>
-        <div className="flex items-center justify-center gap-4 flex-wrap">
-          <Link
-            href="/dashboard"
-            className="flex items-center gap-2 px-6 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors"
-          >
-            Open Dashboard <ArrowRight className="w-4 h-4" />
-          </Link>
-          <a
-            href="https://github.com/nickvd7/vaultrun"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-6 py-3 rounded-lg border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-slate-100 font-medium transition-colors"
-          >
-            View on GitHub
-          </a>
-        </div>
+      <section className="relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-80"
+          style={{
+            backgroundImage: "radial-gradient(#1f1f1f 1px, transparent 1px)",
+            backgroundSize: "22px 22px",
+            maskImage: "linear-gradient(180deg, #000 0, transparent 85%)",
+            WebkitMaskImage: "linear-gradient(180deg, #000 0, transparent 85%)",
+          }}
+        />
+        <div className="relative max-w-[1120px] mx-auto px-4 sm:px-7 pt-20 pb-16 text-center">
+          <p className="text-xs uppercase tracking-[0.08em] text-[#6b6b6b] mb-5">
+            Open source · self-hosted · no SaaS
+          </p>
+          <h1 className="text-[clamp(28px,6vw,52px)] font-bold tracking-[-0.03em] leading-[1.15] mb-6">
+            Secure sandbox runtime
+            <br />
+            <em className="not-italic font-normal text-[#a3a3a3]">for AI agents</em>
+          </h1>
+          <p className="text-lg text-[#a3a3a3] max-w-2xl mx-auto mb-10 leading-relaxed">
+            VaultRun gives your AI agents isolated Docker containers to execute code,
+            query databases, call cloud APIs, and manage files — safely, on your own infrastructure.
+          </p>
+          <div className="flex items-center justify-center gap-3 flex-wrap">
+            <Link href="/dashboard" className={btnPrimary}>
+              Open Dashboard <ArrowRight className="w-4 h-4" />
+            </Link>
+            <a
+              href="https://github.com/nickvd7/vaultrun"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={btnGhost}
+            >
+              View on GitHub
+            </a>
+            <a
+              href="https://vaultrun.dev/docs/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={btnGhost}
+            >
+              Docs
+            </a>
+          </div>
 
-        {/* Stats row */}
-        <div className="mt-16 grid grid-cols-2 sm:grid-cols-4 gap-4 max-w-3xl mx-auto">
-          {[
-            { value: "53", label: "MCP tools" },
-            { value: "2", label: "transports (stdio + HTTP)" },
-            { value: "3", label: "database backends" },
-            { value: "4", label: "AWS services" },
-          ].map(({ value, label }) => (
-            <div key={label} className="bg-[#0f0f1a] border border-slate-800 rounded-xl p-4 text-center">
-              <div className="text-2xl font-bold text-indigo-400">{value}</div>
-              <div className="text-xs text-slate-300 mt-1">{label}</div>
-            </div>
-          ))}
+          <div className="mt-16 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl mx-auto">
+            {[
+              { value: String(MCP_TOOLS), label: "MCP tools" },
+              { value: String(MCP_TRANSPORTS), label: "transports (stdio + HTTP)" },
+              { value: String(DATABASE_BACKENDS), label: "database backends" },
+              { value: String(AWS_SERVICES), label: "AWS services" },
+            ].map(({ value, label }) => (
+              <div key={label} className={`${panel} p-4 text-center`}>
+                <div className="text-2xl font-bold text-[#f2f2f2]">{value}</div>
+                <div className="text-xs text-[#a3a3a3] mt-1">{label}</div>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
       {/* Features grid */}
-      <section className="max-w-6xl mx-auto px-6 pb-20">
-        <h2 className="text-2xl font-semibold text-slate-100 text-center mb-10">
+      <section className="max-w-[1120px] mx-auto px-4 sm:px-7 pb-20 border-t border-[#1f1f1f] pt-16">
+        <h2 className="text-[clamp(24px,3.4vw,36px)] font-semibold tracking-[-0.02em] text-center mb-3">
           Everything you need for secure agent execution
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <p className="text-[#a3a3a3] text-center text-sm mb-10 max-w-xl mx-auto">
+          Same product story as vaultrun.dev — sandboxes, MCP, audit, and opt-in reach.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {features.map(({ icon: Icon, title, desc }) => (
-            <div
-              key={title}
-              className="bg-[#0f0f1a] border border-slate-800 rounded-xl p-6 hover:border-slate-700 transition-colors"
-            >
+            <div key={title} className={`${panel} p-6 hover:border-[#333] transition-colors`}>
               <div className="flex items-center gap-3 mb-3">
-                <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-900/40 border border-indigo-700/30">
-                  <Icon className="w-4 h-4 text-indigo-400" />
+                <div className="flex items-center justify-center w-9 h-9 rounded-[4px] border border-[#333] bg-[#0d0d0d]">
+                  <Icon className="w-4 h-4 text-[#f2f2f2]" />
                 </div>
-                <h3 className="font-medium text-slate-100 text-sm">{title}</h3>
+                <h3 className="font-medium text-sm">{title}</h3>
               </div>
-              <p className="text-slate-300 text-sm leading-relaxed">{desc}</p>
+              <p className="text-[#a3a3a3] text-sm leading-relaxed">{desc}</p>
             </div>
           ))}
         </div>
       </section>
 
       {/* MCP tools overview */}
-      <section className="max-w-6xl mx-auto px-6 pb-20">
-        <div className="bg-[#0f0f1a] border border-slate-800 rounded-2xl p-8 md:p-10">
+      <section className="max-w-[1120px] mx-auto px-4 sm:px-7 pb-20">
+        <div className={`${panel} p-8 md:p-10`}>
           <div className="flex items-center gap-2 mb-2">
-            <Cpu className="w-4 h-4 text-indigo-400" />
-            <span className="text-xs uppercase tracking-widest text-indigo-400 font-medium">53 MCP tools</span>
+            <Cpu className="w-4 h-4 text-[#a3a3a3]" />
+            <span className="text-xs uppercase tracking-widest text-[#a3a3a3] font-medium">
+              {MCP_TOOLS} MCP tools
+            </span>
           </div>
-          <h2 className="text-xl font-semibold text-slate-100 mb-2">All capabilities, one MCP server</h2>
-          <p className="text-slate-300 text-sm mb-8 max-w-2xl">
-            Every VaultRun feature is exposed as an MCP tool — your agent can orchestrate sandboxes,
-            query databases, manage cloud resources, and trigger CI without writing any integration code.
+          <h2 className="text-xl font-semibold mb-2">All capabilities, one MCP server</h2>
+          <p className="text-[#a3a3a3] text-sm mb-8 max-w-2xl">
+            Every VaultRun feature is exposed as an MCP tool — sandboxes, databases, cloud
+            resources, browser, verify, and tasks. {MCP_TOOLS} registered by default;
+            {` ${MCP_TOOLS_WITH_FLOWD}`} with <code className="text-[#f2f2f2]">MCP_FLOWD_ENABLED</code>.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {toolGroups.map(({ label, tools }) => (
-              <div key={label} className="bg-[#07070d] border border-slate-800 rounded-xl p-4">
-                <div className="text-xs font-medium text-indigo-300 uppercase tracking-widest mb-3">{label}</div>
+            {MCP_TOOL_GROUPS.map(({ label, tools }) => (
+              <div key={label} className={`${panelSoft} p-4`}>
+                <div className="text-xs font-medium text-[#a3a3a3] uppercase tracking-widest mb-3">
+                  {label}
+                </div>
                 <ul className="space-y-1.5">
                   {tools.map((t) => (
-                    <li key={t} className="flex items-center gap-2 text-xs text-slate-300 font-mono">
-                      <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
+                    <li key={t} className="flex items-center gap-2 text-xs text-[#cfcfcf]">
+                      <ChevronRight className="w-3 h-3 text-[#6b6b6b] shrink-0" />
                       {t}
                     </li>
                   ))}
@@ -284,20 +291,22 @@ export default function LandingPage() {
       </section>
 
       {/* MCP integration */}
-      <section className="max-w-6xl mx-auto px-6 pb-20">
-        <div className="bg-[#0f0f1a] border border-slate-800 rounded-2xl p-8 md:p-12">
+      <section className="max-w-[1120px] mx-auto px-4 sm:px-7 pb-20">
+        <div className={`${panel} p-8 md:p-12`}>
           <div className="grid md:grid-cols-2 gap-10 items-start">
             <div>
               <div className="flex items-center gap-2 mb-4">
-                <Globe className="w-5 h-5 text-indigo-400" />
-                <span className="text-xs uppercase tracking-widest text-indigo-400 font-medium">MCP integration</span>
+                <Globe className="w-5 h-5 text-[#a3a3a3]" />
+                <span className="text-xs uppercase tracking-widest text-[#a3a3a3] font-medium">
+                  MCP integration
+                </span>
               </div>
-              <h2 className="text-2xl font-semibold text-slate-100 mb-4">
-                Works with any MCP-compatible AI
-              </h2>
-              <p className="text-slate-300 text-sm leading-relaxed mb-4">
-                Add VaultRun to <strong className="text-slate-300">Claude Desktop</strong>, <strong className="text-slate-300">Claude Code</strong>,
-                or any platform that supports the Model Context Protocol — via stdio for Claude, or HTTP for OpenAI, OpenRouter, and custom agents.
+              <h2 className="text-2xl font-semibold mb-4">Works with any MCP-compatible AI</h2>
+              <p className="text-[#a3a3a3] text-sm leading-relaxed mb-4">
+                Add VaultRun to <strong className="text-[#f2f2f2]">Claude Desktop</strong>,{" "}
+                <strong className="text-[#f2f2f2]">Claude Code</strong>, or any platform that
+                supports the Model Context Protocol — via stdio for Claude, or HTTP for OpenAI,
+                OpenRouter, and custom agents.
               </p>
               <ul className="space-y-2 mb-6">
                 {[
@@ -306,43 +315,32 @@ export default function LandingPage() {
                   "Bearer token auth + per-IP rate limiting",
                   "TLS via Let's Encrypt or static cert",
                 ].map((item) => (
-                  <li key={item} className="flex items-start gap-2 text-sm text-slate-300">
-                    <ChevronRight className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                  <li key={item} className="flex items-start gap-2 text-sm text-[#a3a3a3]">
+                    <ChevronRight className="w-4 h-4 text-[#6b6b6b] shrink-0 mt-0.5" />
                     {item}
                   </li>
                 ))}
               </ul>
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
-              >
+              <Link href="/dashboard" className={btnPrimary}>
                 Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
             <div className="space-y-4">
               <div>
                 <div className="flex items-center gap-2 mb-2">
-                  <div className="flex gap-1.5">
-                    <div className="w-3 h-3 rounded-full bg-red-500/60" />
-                    <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
-                    <div className="w-3 h-3 rounded-full bg-green-500/60" />
-                  </div>
-                  <span className="text-xs text-slate-300 font-mono">claude_desktop_config.json</span>
+                  <Terminal className="w-3.5 h-3.5 text-[#6b6b6b]" />
+                  <span className="text-xs text-[#6b6b6b]">claude_desktop_config.json</span>
                 </div>
-                <pre className="bg-[#07070d] border border-slate-800 rounded-xl p-5 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed">
+                <pre className={`${panelSoft} p-5 text-xs text-[#cfcfcf] overflow-x-auto leading-relaxed`}>
                   {mcpConfig}
                 </pre>
               </div>
               <div>
                 <div className="flex items-center gap-2 mb-2">
-                  <div className="flex gap-1.5">
-                    <div className="w-3 h-3 rounded-full bg-red-500/60" />
-                    <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
-                    <div className="w-3 h-3 rounded-full bg-green-500/60" />
-                  </div>
-                  <span className="text-xs text-slate-300 font-mono">HTTP transport (OpenAI / OpenRouter)</span>
+                  <Terminal className="w-3.5 h-3.5 text-[#6b6b6b]" />
+                  <span className="text-xs text-[#6b6b6b]">HTTP transport (OpenAI / OpenRouter)</span>
                 </div>
-                <pre className="bg-[#07070d] border border-slate-800 rounded-xl p-5 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed">
+                <pre className={`${panelSoft} p-5 text-xs text-[#cfcfcf] overflow-x-auto leading-relaxed`}>
                   {mcpHTTPConfig}
                 </pre>
               </div>
@@ -352,22 +350,22 @@ export default function LandingPage() {
       </section>
 
       {/* Enterprise SSO */}
-      <section className="max-w-6xl mx-auto px-6 pb-20">
-        <div className="bg-[#0f0f1a] border border-slate-800 rounded-2xl p-8 md:p-12">
+      <section className="max-w-[1120px] mx-auto px-4 sm:px-7 pb-20">
+        <div className={`${panel} p-8 md:p-12`}>
           <div className="grid md:grid-cols-2 gap-10 items-start">
             <div>
               <div className="flex items-center gap-2 mb-4">
-                <KeyRound className="w-5 h-5 text-indigo-400" />
-                <span className="text-xs uppercase tracking-widest text-indigo-400 font-medium">Identity federation</span>
+                <KeyRound className="w-5 h-5 text-[#a3a3a3]" />
+                <span className="text-xs uppercase tracking-widest text-[#a3a3a3] font-medium">
+                  Identity federation
+                </span>
               </div>
-              <h2 className="text-2xl font-semibold text-slate-100 mb-4">
-                Bring your own identity provider
-              </h2>
-              <p className="text-slate-300 text-sm leading-relaxed mb-4">
-                Let your team sign in to the dashboard with the IdP they already use.
-                VaultRun speaks both <strong className="text-slate-300">OpenID Connect</strong> (Authorization Code + PKCE)
-                and <strong className="text-slate-300">SAML 2.0</strong> — auto-provisioning a scoped
-                API key and a signed session on first login. No master-key sharing required.
+              <h2 className="text-2xl font-semibold mb-4">Bring your own identity provider</h2>
+              <p className="text-[#a3a3a3] text-sm leading-relaxed mb-4">
+                Let your team sign in to the dashboard with the IdP they already use. VaultRun speaks
+                both <strong className="text-[#f2f2f2]">OpenID Connect</strong> (Authorization Code +
+                PKCE) and <strong className="text-[#f2f2f2]">SAML 2.0</strong> — auto-provisioning a
+                scoped API key and a signed session on first login. No master-key sharing required.
               </p>
               <ul className="space-y-2 mb-6">
                 {[
@@ -376,8 +374,8 @@ export default function LandingPage() {
                   "HttpOnly + Secure session cookies with server-side revocation on logout",
                   "Org-aware RBAC: map IdP groups to viewer / executor / admin roles",
                 ].map((item) => (
-                  <li key={item} className="flex items-start gap-2 text-sm text-slate-300">
-                    <ChevronRight className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                  <li key={item} className="flex items-start gap-2 text-sm text-[#a3a3a3]">
+                    <ChevronRight className="w-4 h-4 text-[#6b6b6b] shrink-0 mt-0.5" />
                     {item}
                   </li>
                 ))}
@@ -387,7 +385,7 @@ export default function LandingPage() {
                   href="https://vaultrun.dev/#enterprise"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
+                  className={btnPrimary}
                 >
                   Get Enterprise <ArrowRight className="w-3.5 h-3.5" />
                 </a>
@@ -395,7 +393,7 @@ export default function LandingPage() {
                   href="https://vaultrun.dev/enterprise.html"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-slate-700 hover:border-slate-600 text-slate-300 text-sm font-medium transition-colors"
+                  className={btnGhost}
                 >
                   Procurement one-pager
                 </a>
@@ -403,7 +401,7 @@ export default function LandingPage() {
                   href="https://github.com/nickvd7/vaultrun/blob/main/docs/sso-setup.md"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-slate-700 hover:border-slate-600 text-slate-300 text-sm transition-colors"
+                  className={btnGhost}
                 >
                   SSO setup guide
                 </a>
@@ -411,14 +409,10 @@ export default function LandingPage() {
             </div>
             <div>
               <div className="flex items-center gap-2 mb-2">
-                <div className="flex gap-1.5">
-                  <div className="w-3 h-3 rounded-full bg-red-500/60" />
-                  <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
-                  <div className="w-3 h-3 rounded-full bg-green-500/60" />
-                </div>
-                <span className="text-xs text-slate-300 font-mono">.env — SSO configuration</span>
+                <Terminal className="w-3.5 h-3.5 text-[#6b6b6b]" />
+                <span className="text-xs text-[#6b6b6b]">.env — SSO configuration</span>
               </div>
-              <pre className="bg-[#07070d] border border-slate-800 rounded-xl p-5 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed">
+              <pre className={`${panelSoft} p-5 text-xs text-[#cfcfcf] overflow-x-auto leading-relaxed`}>
                 {ssoConfig}
               </pre>
             </div>
@@ -427,21 +421,21 @@ export default function LandingPage() {
       </section>
 
       {/* CI Runner */}
-      <section className="max-w-6xl mx-auto px-6 pb-20">
-        <div className="bg-[#0f0f1a] border border-slate-800 rounded-2xl p-8 md:p-12">
+      <section className="max-w-[1120px] mx-auto px-4 sm:px-7 pb-20">
+        <div className={`${panel} p-8 md:p-12`}>
           <div className="grid md:grid-cols-2 gap-10 items-start">
             <div>
               <div className="flex items-center gap-2 mb-4">
-                <GitPullRequest className="w-5 h-5 text-indigo-400" />
-                <span className="text-xs uppercase tracking-widest text-indigo-400 font-medium">CI Runner</span>
+                <GitPullRequest className="w-5 h-5 text-[#a3a3a3]" />
+                <span className="text-xs uppercase tracking-widest text-[#a3a3a3] font-medium">
+                  CI Runner
+                </span>
               </div>
-              <h2 className="text-2xl font-semibold text-slate-100 mb-4">
-                GitHub CI in a VaultRun sandbox
-              </h2>
-              <p className="text-slate-300 text-sm leading-relaxed mb-4">
-                Point a GitHub webhook at the CI runner and every PR automatically runs your test suite
-                inside an isolated VaultRun sandbox. Results are posted back as a PR comment and commit
-                status, with optional Slack and Teams notifications.
+              <h2 className="text-2xl font-semibold mb-4">GitHub CI in a VaultRun sandbox</h2>
+              <p className="text-[#a3a3a3] text-sm leading-relaxed mb-4">
+                Point a GitHub webhook at the CI runner and every PR automatically runs your test
+                suite inside an isolated VaultRun sandbox. Results are posted back as a PR comment
+                and commit status, with optional Slack and Teams notifications.
               </p>
               <ul className="space-y-2">
                 {[
@@ -451,8 +445,8 @@ export default function LandingPage() {
                   "Slack Block Kit + Teams Adaptive Card notifications",
                   "NOTIFY_ON_SUCCESS=false to suppress noise on green",
                 ].map((item) => (
-                  <li key={item} className="flex items-start gap-2 text-sm text-slate-300">
-                    <ChevronRight className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                  <li key={item} className="flex items-start gap-2 text-sm text-[#a3a3a3]">
+                    <ChevronRight className="w-4 h-4 text-[#6b6b6b] shrink-0 mt-0.5" />
                     {item}
                   </li>
                 ))}
@@ -460,14 +454,10 @@ export default function LandingPage() {
             </div>
             <div>
               <div className="flex items-center gap-2 mb-2">
-                <div className="flex gap-1.5">
-                  <div className="w-3 h-3 rounded-full bg-red-500/60" />
-                  <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
-                  <div className="w-3 h-3 rounded-full bg-green-500/60" />
-                </div>
-                <span className="text-xs text-slate-300 font-mono">ci-runner env</span>
+                <Terminal className="w-3.5 h-3.5 text-[#6b6b6b]" />
+                <span className="text-xs text-[#6b6b6b]">ci-runner env</span>
               </div>
-              <pre className="bg-[#07070d] border border-slate-800 rounded-xl p-5 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed">
+              <pre className={`${panelSoft} p-5 text-xs text-[#cfcfcf] overflow-x-auto leading-relaxed`}>
                 {ciConfig}
               </pre>
             </div>
@@ -476,10 +466,12 @@ export default function LandingPage() {
       </section>
 
       {/* Quick start */}
-      <section className="max-w-6xl mx-auto px-6 pb-24">
+      <section className="max-w-[1120px] mx-auto px-4 sm:px-7 pb-24 border-t border-[#1f1f1f] pt-16">
         <div className="text-center mb-10">
-          <h2 className="text-2xl font-semibold text-slate-100 mb-3">Get started in minutes</h2>
-          <p className="text-slate-300 text-sm">Prerequisites: Docker, Docker Compose, Go 1.23+</p>
+          <h2 className="text-[clamp(24px,3.4vw,36px)] font-semibold tracking-[-0.02em] mb-3">
+            Get started in minutes
+          </h2>
+          <p className="text-[#a3a3a3] text-sm">Prerequisites: Docker, Docker Compose, Go 1.27+</p>
         </div>
         <div className="grid md:grid-cols-3 gap-4">
           {[
@@ -499,32 +491,40 @@ export default function LandingPage() {
               code: "make bootstrap-key\n# Use the key with the CLI, SDK,\n# or the MCP server",
             },
           ].map(({ step, title, code }) => (
-            <div key={step} className="bg-[#0f0f1a] border border-slate-800 rounded-xl p-6">
+            <div key={step} className={`${panel} p-6`}>
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-7 h-7 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
+                <div className="w-7 h-7 rounded-[4px] border border-[#f2f2f2] bg-[#f2f2f2] text-black flex items-center justify-center text-xs font-bold shrink-0">
                   {step}
                 </div>
-                <span className="font-medium text-slate-200 text-sm">{title}</span>
+                <span className="font-medium text-sm">{title}</span>
               </div>
-              <pre className="text-xs font-mono text-slate-300 leading-relaxed whitespace-pre-wrap">{code}</pre>
+              <pre className="text-xs text-[#a3a3a3] leading-relaxed whitespace-pre-wrap">{code}</pre>
             </div>
           ))}
         </div>
       </section>
 
       {/* Footer */}
-      <footer className="border-t border-slate-800/60 py-8">
-        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-300">
+      <footer className="border-t border-[#1f1f1f] py-8">
+        <div className="max-w-[1120px] mx-auto px-4 sm:px-7 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#a3a3a3]">
           <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-slate-300" />
+            <VaultRunLogo size="sm" wordmark={false} />
             <span>VaultRun — self-hosted secure AI agent runtime</span>
           </div>
           <div className="flex items-center gap-4">
             <a
+              href="https://vaultrun.dev/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#f2f2f2] transition-colors"
+            >
+              Homepage
+            </a>
+            <a
               href="https://github.com/nickvd7/vaultrun"
               target="_blank"
               rel="noopener noreferrer"
-              className="hover:text-slate-200 transition-colors"
+              className="hover:text-[#f2f2f2] transition-colors"
             >
               GitHub
             </a>
@@ -532,11 +532,11 @@ export default function LandingPage() {
               href="https://github.com/nickvd7/vaultrun/blob/main/CHANGELOG.md"
               target="_blank"
               rel="noopener noreferrer"
-              className="hover:text-slate-200 transition-colors"
+              className="hover:text-[#f2f2f2] transition-colors"
             >
               Changelog
             </a>
-            <span className="font-mono">v{APP_VERSION}</span>
+            <span>v{APP_VERSION}</span>
           </div>
         </div>
       </footer>

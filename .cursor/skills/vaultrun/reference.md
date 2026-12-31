@@ -25,10 +25,9 @@
 
 ## Tool counts
 
-- Core: 53 tools (always)
-- + AWS: 14 (when `MCP_AWS_ENABLED=true`)
-- + DB: varies by configured databases
-- + Flowd: 6 (when `MCP_FLOWD_ENABLED=true`)
+- Default catalog: **75** tools (`len(toolDefinitions())` in `sdk/mcp`)
+- + Flowd: 6 (when `MCP_FLOWD_ENABLED=true` → **81**)
+- AWS (14), database, and host-filesystem tools are in the catalog but refuse calls until their opt-in env vars are set
 
 ## Makefile targets
 

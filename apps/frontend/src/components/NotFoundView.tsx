@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Shield, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ApiKeyGate } from "@/components/ApiKeyGate";
 import { OrgProvider } from "@/components/OrgContext";
 import { ToastProvider } from "@/components/ui/Toast";
+import { VaultRunLogo } from "@/components/VaultRunLogo";
 
 function Message() {
   return (
@@ -59,9 +60,8 @@ export function NotFoundView() {
     <div className="flex min-h-screen flex-col bg-[#0a0a0f]">
       <header className="border-b border-slate-800 bg-[#0d0d14]">
         <nav aria-label="Main" className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight text-slate-100">
-            <Shield className="h-5 w-5 text-indigo-400" aria-hidden="true" />
-            VaultRun
+          <Link href="/" className="inline-flex items-center">
+            <VaultRunLogo size="sm" />
           </Link>
           <Link href="/dashboard" className="text-sm text-slate-300 hover:text-white">
             Dashboard
